@@ -35,9 +35,31 @@ function bubble(m) {
     a.textContent = '↗ ' + (tabTitle(m.tab) || m.tabTitle || 'tab'); a.title = tabs.has(m.tab) ? 'Show this tab' : 'This tab was closed';
     a.disabled = !tabs.has(m.tab); a.onclick = () => switchTab(m.tab); d.appendChild(a);
   }
+  if (m.role === 'assistant' && m.topics) renderTopics(d, m);
   if (m.role === 'assistant') { const meta = document.createElement('span'); meta.className = 'meta'; meta.textContent = m.meta || ''; d.appendChild(meta); }
   d.msgRef = m; msgBox.appendChild(d); scrollChat(m.role === 'user');
   return d;
+}
+// "What should I learn next?": the teacher answers with topic cards (depth "suggest"); picking one starts teaching it.
+// On an empty board it is taught right here (the session takes the topic's name); a board already in use keeps its
+// lesson and the topic starts in a new session of its own.
+function renderTopics(d, m) {
+  const old = d.querySelector('.topics'); if (old) old.remove();
+  const box = document.createElement('div'); box.className = 'topics';
+  for (const t of m.topics) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'topic';
+    const h = document.createElement('b'); h.textContent = t.title; b.appendChild(h);
+    if (t.why) { const w = document.createElement('span'); w.textContent = t.why; b.appendChild(w); }
+    b.title = 'Start learning this'; b.onclick = () => startTopic(t); box.appendChild(b);
+  }
+  d.insertBefore(box, d.querySelector('.meta'));
+}
+async function startTopic(t) {
+  dlog('user: picked the suggested topic', JSON.stringify(t.title));
+  if (objs.size || tabs.size > 1) await newSession();
+  else stopAll(true, 'picked a suggested topic');   // the suggestion may still be typing: the chosen topic is a fresh lesson, not a side question
+  lesson.topic = t.title; lesson.autoName = false; renderTitle(); saveSoon();
+  ask(`Teach me ${t.title}.${t.why ? ` You suggested it because: ${t.why}` : ''}`);
 }
 // the bubble of an answer: t.el, or (renderChat made new bubbles since, e.g. a tab closed after a reload) the one that
 // shows its message. Relies on one bubble per message: every bubble remembers its message (msgRef)
@@ -63,7 +85,7 @@ new ResizeObserver(chipEdges).observe(chipsBox);
 new MutationObserver(() => { chipsBox.scrollLeft = 0; chipEdges(); }).observe(chipsBox, { childList: true });
 function renderChips() {
   const box = $('#chips'); box.textContent = '';
-  const add = (label, q, primary) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = label; if (primary) b.className = 'primary'; b.onclick = () => ask(q || label); box.appendChild(b); };
+  const add = (label, q, primary, act) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = label; if (primary) b.className = 'primary'; b.onclick = act || (() => ask(q || label)); box.appendChild(b); };
   if (!lesson) { add('Choose a topic', null, true); box.lastChild.onclick = openTopic; return; }
   const ids = [...selection].filter(id => objs.has(id));
   const dynamic = (kind, names) => {
@@ -91,6 +113,7 @@ function renderChips() {
   } else {
     const last = [...chat].reverse().find(m => m.role === 'assistant');
     const o = lesson.outline, more = o && o.done < o.parts.length;
+    if (last && last.topics) { last.topics.forEach((t, i) => add('📚 ' + t.title, null, i === 0, () => startTopic(t))); return; }
     if (more) add(`Continue: ${o.done + 1}. ${o.parts[o.done]}`, `Continue the lesson with part ${o.done + 1}: ${o.parts[o.done]}.`, true);
     if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !more));
     else if (last && last.text && !streamingLive()) dynamic('after', []);

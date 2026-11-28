@@ -163,6 +163,11 @@ button { font: inherit; cursor: pointer; }
 #resumeBar span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #resumeBar button { border: 1px solid #cfd8e3; background: #fff; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; color: #1d6fb8; }
 #resumeBar #resumeGo { background: #1d6fb8; color: #fff; border-color: #1d6fb8; font-weight: 600; }
+.msg.assistant .topics { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.msg.assistant .topic { display: block; width: 100%; text-align: left; border: 1px solid #cfd8e3; background: #f7fafd; border-radius: 10px; padding: 7px 10px; cursor: pointer; font: inherit; color: #1f2328; }
+.msg.assistant .topic:hover { background: #eef5fc; border-color: #1d6fb8; }
+.msg.assistant .topic b { display: block; color: #1d6fb8; font-size: 13.5px; }
+.msg.assistant .topic span { display: block; font-size: 12px; color: #5b636b; margin-top: 1px; }
 .msg.assistant .cont { display: block; font-size: 11px; color: #9aa1a9; margin-bottom: 2px; }
 body.paused #board { filter: saturate(.85); }
 .msg.user .steer { display: block; font-size: 11px; opacity: .8; margin-top: 2px; }

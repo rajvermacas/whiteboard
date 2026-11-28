@@ -161,11 +161,13 @@ async function continueStream(t) {
   if (!t.held) { activeStreams++; t.counted = true; streaming = true; }
   const model = settings.model || (models[0] && models[0].id), eff = currentEffort();
   const sofar = lastLines(t.got, 12000).join('\n') || '(nothing yet)';
-  const messages = withTab(t.tab, () => buildMessages(t.ask, [], [], null, false, t.aside));
-  messages.push({ role: 'assistant', content: sofar },
-    { role: 'user', content: '[The page was reloaded while you were answering, so your answer above was cut off there. Continue it from exactly where it stopped, in the same JSON Lines format. Do not repeat any line above and do not start over. If it was already complete, reply with just {"ok":true}.]' });
   dlog('reload: asking for the rest of', lab(t), '·', t.got.length, 'lines arrived before');
-  try { await streamAnswer(messages, { model, effort: eff === 'auto' ? null : eff, run: t.run, turn: t, signal: ac.signal }); }
+  try {
+    await loadHistory();
+    const messages = withTab(t.tab, () => buildMessages(t.ask, [], [], null, false, t.aside));
+    messages.push({ role: 'assistant', content: sofar },
+      { role: 'user', content: '[The page was reloaded while you were answering, so your answer above was cut off there. Continue it from exactly where it stopped, in the same JSON Lines format. Do not repeat any line above and do not start over. If it was already complete, reply with just {"ok":true}.]' });
+    await streamAnswer(messages, { model, effort: eff === 'auto' ? null : eff, run: t.run, turn: t, signal: ac.signal }); }
   catch (e) { if (!ac.signal.aborted) dlog('reload: could not get the rest of', lab(t), e.code || '', e.message || ''); }
   finally {
     if (unloading) await afterUnload();   // the page is going away: the abort is not the end of this answer (base.js)

@@ -440,6 +440,20 @@ function listSessions() {
   }
   return out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
+// What the learner studied in their other recent sessions, so the teacher can suggest what to learn next: each session's
+// name, its lesson outline (parts taught so far) and the questions the learner asked, newest sessions first.
+function learningHistory(exclude) {
+  const out = [];
+  for (const s of listSessions()) {
+    if (s.id === exclude || !s.messages) continue;
+    const d = JSON.parse(fs.readFileSync(path.join(SESS_DIR, s.id + '.json'), 'utf8'));
+    const o = isObj(d.lesson.outline) && Array.isArray(d.lesson.outline.parts) ? d.lesson.outline : null;
+    const asked = d.chat.filter(m => m.role === 'user' && typeof m.text === 'string' && m.text.trim()).map(m => m.text.trim().slice(0, 140));
+    out.push({ topic: s.topic, updatedAt: s.updatedAt, outline: o ? { parts: o.parts.map(String).slice(0, 8), done: Number(o.done) || 0 } : null, asked: asked.slice(-8), more: Math.max(0, asked.length - 8) });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
 // The lesson in progress (what the teacher was about to say and draw, side answers waiting, answers set aside, open
 // popups), so a reload carries on where it was: sessions/<id>.inflight.json, next to the session. Small and saved
 // often (and with sendBeacon as the page closes); a save older than the one on disk is ignored, so a late save from a
@@ -665,6 +679,7 @@ const server = http.createServer(async (req, res) => {
       try { const text = await hex[act](); return sendJSON(res, 200, act === 'stop' ? { text } : { ok: true }); }
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
+    if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);
     if (url.pathname === '/api/board/status' && req.method === 'GET') return sendJSON(res, 200, { app: 'whiteboard-teacher', boards: boards.length, embedded: boards.filter(b => b.embed).length });

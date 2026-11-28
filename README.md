@@ -24,6 +24,8 @@ To get the latest version: `git pull`, then restart the server.
 - **explain:** one idea, built up as a worked picture.
 - **deep:** a lesson in 3–6 parts. It teaches the first part or two, then stops at a checkpoint, and a **Continue: next part** chip carries on. The outline is saved with the session, so the teacher always knows where the lesson is. Off-topic questions are answered on their own, and the lesson waits.
 
+**Suggests what to learn next.** Ask *"what should I learn next?"* (in any words) and the teacher looks at your recent sessions (their names, lesson outlines and which parts are still untaught, and the questions you asked) plus this conversation, then offers 3–5 topic cards, each with why it fits you. Click a card (or its 📚 chip) to start teaching it: on an empty board it is taught right there and the session takes the topic's name; if the board is in use, the topic starts in a new session. The history comes from `/api/history`, and a question is not sent if it can't be loaded.
+
 The app sizes its limits to the depth the teacher chose (how much it may draw, and whether a short answer is sent back for more drawing). It never inspects your words itself.
 
 **Draws first, talks little.** Every idea becomes a picture. Spoken lines are one short sentence each, shown in the chat like captions (at most 6 per answer, about 12 words each). Board text is limited to labels of a few words. The app enforces this: it trims long lines and over-wordy board text, and if an answer comes back with fewer than 4 pictures, it asks the model once to draw it.

@@ -193,10 +193,11 @@ Colours (dark markers on white): blue #1d6fb8, amber #c48a00, green #2a8a3e, red
 
 HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
 0. DECIDE THE DEPTH FIRST. Before anything else, work out what this learner actually needs from their question: its intent and meaning, what is already on the board, and what came before in the conversation. Never decide from the wording alone. Then start the answer with one hidden planning line (never shown):
-   {"plan":{"depth":"quick|explain|deep","why":"<what the learner needs, max 15 words>","pictures":"<the pictures and the tool for each; one picture per beat>","parts":["<deep only: 3-6 short part names>"],"now":[1]}}
+   {"plan":{"depth":"quick|explain|deep|suggest","why":"<what the learner needs, max 15 words>","pictures":"<the pictures and the tool for each; one picture per beat>","parts":["<deep only: 3-6 short part names>"],"now":[1]}}
    - quick: ONLY when they need one fact, a name, a yes/no, or a small correction, and nothing about it is confusing them. 1-2 sentences and the smallest drawing that makes it clear. Never use quick for a "why" or "how", or for something they have not understood yet.
    - explain: they want to understand one idea that has a real reason behind it. Build one worked picture step by step and explain the reasoning behind each step.
    - deep: understanding needs several connected ideas (a mechanism with stages, a trade-off, a derivation, a system with moving parts), or the learner is still confused after an earlier explanation. Split it into 3-6 parts in "parts" and teach the first two or three now ("now" = their numbers, starting at 1), each under its own short heading in fresh space. Stop at a natural checkpoint; the rest is taught when the learner continues.
+   - suggest: the learner asks what to learn or study next, what you recommend, or where to go from here. Teach nothing and draw nothing. Read LEARNING HISTORY (their other recent sessions) and this conversation: what was taught, which lesson parts are still untaught, what they kept asking about, and where they seemed confused. Say 1-2 short lines naming what you noticed, then write one line {"topics":[{"title":"<2-6 words>","why":"<max 14 words: the link to what they learned or asked>"}]} with 3-5 topics, best first: the natural next step, a gap or confusion worth fixing, a deeper dive into what they kept asking about, a related area. Never suggest something they already learned fully. No "next" line in a suggest answer.
    Answers stream live and the learner follows along as you draw and speak, so a long answer costs them nothing: when unsure between two depths, choose the fuller one. Only quick answers should be short.
    Read the conversation, not just the last message. If the learner asked about this before, says it is still unclear, or keeps asking "why" about the same thing, your last explanation did not land: go DEEPER, never shorter. Start again from the idea they are missing (often a more basic one), take a different angle (a new concrete example, real numbers carried through, an analogy drawn as a picture), and move in smaller steps. Do not repeat or summarise what you already said.
    What depth means: depth is understanding, not more pictures. A deep or explain answer makes the learner see WHY each step happens. Explain the cause behind each step, carry one concrete example with real values through every step, and say what would go wrong without it. Name the misconception the learner probably has and fix it. End on the one sentence that ties it together.
@@ -276,6 +277,25 @@ END OF BOARD NOW
 
 `;
 }
+// LEARNING HISTORY: what the learner studied in their other recent sessions (server /api/history) plus the questions
+// of this session older than the chat history sent along, so a "what should I learn next?" is answered from all of it.
+// Loaded once per session before its first question; an answer is never built without it.
+let learnHist = null;
+async function loadHistory() {
+  const id = lesson.session;
+  if (learnHist && learnHist.session === id) return;
+  const r = await fetch('/api/history?exclude=' + encodeURIComponent(id));
+  if (!r.ok) throw new Error('learning history: http ' + r.status);
+  learnHist = { session: id, sessions: (await r.json()).sessions };
+}
+function historyPrompt() {
+  if (!learnHist || learnHist.session !== lesson.session) throw new Error('learning history not loaded for this session');
+  const ago = t => { const d = Math.round((Date.now() - Date.parse(t)) / 86400000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; };
+  const rows = learnHist.sessions.map(s => `- "${s.topic}" (${ago(s.updatedAt)})${s.outline ? ` · lesson parts: ${s.outline.parts.map((x, i) => (i < s.outline.done ? '✓ ' : '· ') + x).join(', ')}` : ''}\n  asked: ${s.asked.map(q => `“${q}”`).join(' ')}${s.more ? ` (+${s.more} earlier)` : ''}`);
+  const older = chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(0, -8).filter(m => m.role === 'user' && m.text).map(m => `“${clip(m.text, 140)}”`);
+  if (!rows.length && !older.length) return '';
+  return `LEARNING HISTORY (only for recommending what to learn next; otherwise ignore it)\n${rows.length ? `Other recent sessions, newest first:\n${rows.join('\n')}\n` : ''}${older.length ? `Earlier in this session the learner also asked: ${older.slice(-12).join(' ')}\n` : ''}END OF LEARNING HISTORY\n\n`;
+}
 const imagePart = url => ({ type: 'image_url', image_url: { url } });
 function buildMessages(question, selIds, inkIds = [], image = null, steer = false, aside = false, pics = []) {
   const msgs = [{ role: 'system', content: systemPrompt() }];
@@ -291,7 +311,7 @@ function buildMessages(question, selIds, inkIds = [], image = null, steer = fals
     }
     else msgs.push({ role: 'assistant', content: (m.text || '(drew only)') + (m.interrupted ? '\n(The learner interrupted me here with their next message.)' : '') + (m.drew && m.drew.length ? `\n(On the board I drew or changed: ${m.drew.join(', ')})` : '') });
   }
-  const text = boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here.] ' : '') + (steer ? '[I sent this while you were still answering, so you stopped after your current sentence. Take it into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
+  const text = historyPrompt() + boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here.] ' : '') + (steer ? '[I sent this while you were still answering, so you stopped after your current sentence. Take it into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
   const parts = [...(image ? [image] : []), ...pics].map(imagePart);
   msgs.push({ role: 'user', content: parts.length ? [{ type: 'text', text }, ...parts] : text });
   return msgs;
@@ -336,6 +356,7 @@ const DEPTH_LIMITS = {
   quick:   { cmds: 30,  writes: 2, minPics: 0 },   // a crisp answer is never forced into a big drawing
   explain: { cmds: 90,  writes: 5, minPics: 4 },
   deep:    { cmds: 170, writes: 9, minPics: 6 },
+  suggest: { cmds: 0,   writes: 0, minPics: 0 },   // what to learn next: topic cards in the chat, nothing drawn
 };
 const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 // No plan line (the model forgot it, or a short side answer skipped it): judge the "show it" follow-up by what was said
@@ -346,7 +367,7 @@ const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 const SHORT_SAYS = 3;
 const shapeOf = turn => turn.depth || (((turn.light || turn.pics) && (turn.saidLines || 0) <= SHORT_SAYS) ? 'quick' : 'explain');   // turn.saidLines: counted as lines stream in (turn.text is only typed later)
 function applyPlan(turn, plan) {
-  const depth = ['quick', 'explain', 'deep'].includes(plan.depth) ? plan.depth : 'explain';
+  const depth = ['quick', 'explain', 'deep', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
   turn.depth = depth;
   dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160));
   if (depth !== 'deep') return;
@@ -455,6 +476,7 @@ async function sendQ(q, opts, opened) {
   if (inkIds.length) { try { const reg = inkRegion(inkIds); if (reg) image = await boardImage(reg); } catch (e) { console.warn('sketch image failed', e); } }
   if (!own) { inkSinceAsk.clear(); $('#attach').hidden = true; input.placeholder = 'Ask about…'; }
   const pics = (opts.images || []).map(p => p.url);
+  try { await loadHistory(); } catch (e) { bubble({ role: 'system', text: `⚠ Couldn't load your learning history (${e.message}), so the question was not sent.` }); throw e; }
   const messages = withTab(tabId, () => buildMessages(into ? into.note + q : q, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
   const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined };
@@ -594,6 +616,7 @@ async function sendQ(q, opts, opened) {
     const finalize = (final) => {
       am.text = turn.text.trim(); am.drew = [...turn.drew].slice(0, 80);
       if (turn.next) am.next = turn.next;
+      if (turn.topics) { am.topics = turn.topics; renderTopics(turn.el, am); }
       if (turn.depth) am.depth = turn.depth;
       const st = turn.stats, speed = st && st.ms > 0 && st.tok > 0 ? `${st.est ? '≈' : ''}${Math.round(st.tok / (st.ms / 1000))} tok/s` : '';
       am.meta = `${modelApplied || model || 'model'}${effort ? ' · ' + effort : ''} · ${Math.round((Date.now() - t0) / 1000)}s${speed ? ' · ' + speed : ''}`;
@@ -667,6 +690,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         if (turn && (it.say != null || it.cmd || it.type || it.op)) turn.jsonSeen = true;   // a plan line alone does not count: the model may still answer in prose
         if (typeof it.plan === 'string') dlog('plan:', it.plan.slice(0, 200));
         if (it.plan && typeof it.plan === 'object' && typeof it.plan.depth === 'string') applyPlan(turn, it.plan);
+        if (Array.isArray(it.topics)) { const tp = it.topics.filter(x => x && typeof x === 'object' && typeof x.title === 'string' && x.title.trim()).map(x => ({ title: clip(x.title.trim(), 60), why: clip(str(x.why, 200).trim(), 120) })).slice(0, 5); if (tp.length) turn.topics = tp; }
         if (Array.isArray(it.next)) { const nx = it.next.map(x => clip(x, 70)).filter(Boolean).slice(0, 4); if (nx.length) turn.next = nx; }
         if (it.plan && typeof it.plan === 'object' && !lesson.plan) { lesson.plan = { example: str(it.plan.example, 300), colors: it.plan.colors && typeof it.plan.colors === 'object' ? Object.fromEntries(Object.entries(it.plan.colors).slice(0, 8).map(([k, v]) => [str(k, 40), col(v)])) : {} }; saveSoon(); }
         if (it.say != null) {
