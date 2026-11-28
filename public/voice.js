@@ -283,6 +283,7 @@ window.Voice = (() => {
   }
   function resume() {
     if (!paused) return; paused = false;
+    stopReading();   // the lesson carries on: a read-aloud answer makes way (one voice at a time)
     if (ctx && ctx.state !== 'closed') resumeCtx(ctx);
     resumeWaiters.splice(0).forEach(f => f());
   }
@@ -290,6 +291,7 @@ window.Voice = (() => {
   function position() { return current && current.h ? { h: current.h, at: at(current) } : null; }
   function stop() {
     epoch++;
+    stopReading();   // Stop, Off / mute, a new question, a preview: a read-aloud answer stops too
     wantQ.length = 0;            // lines not started yet are voiced again when (if) they are played
     if (current) { const c = current; current = null; c.stop(); }
     speakingNow = false;
@@ -339,7 +341,9 @@ window.Voice = (() => {
   let ra = null, raCur = null;
   function chunks(text) {
     const out = [];
-    for (const s of speakable(text).match(/[^.!?;:]+[.!?;:]*\s*/g) || []) {
+    const sentences = speakable(text).split(/(?<=[.!?;:])\s+/)
+      .flatMap(s => s.length <= 300 ? [s] : s.split(/(?<=,)\s+/));
+    for (const s of sentences) {
       const t = s.trim(); if (!t) continue;
       const last = out[out.length - 1];
       if (last && last.length + t.length < 160) out[out.length - 1] = last + ' ' + t; else out.push(t);
@@ -348,23 +352,26 @@ window.Voice = (() => {
   }
   function readAloud(text) {
     stopReading();
+    if (pvSrc) { try { pvSrc.stop(); } catch {} pvSrc = null; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!ra || ra.state === 'closed') ra = new AC();
     ra.resume().catch(() => {});
     const parts = chunks(text);
     if (!parts.length) throw new Error('nothing to read aloud');
+    const ctxRa = ra;
     const me = raCur = { stopped: false, src: null, wake: null };
     const halted = new Promise(r => { me.halt = r; });   // a stop while a sentence is still being made ends at once
     me.stop = () => { me.stopped = true; me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
     log('read aloud:', parts.length, 'sentence(s) with', voiceName());
     me.done = (async () => {
-      let next = synthKokoro(parts[0]);
+      let next = synthKokoro(parts[0]); next.catch(() => {});
+      if (!(await running(ctxRa))) throw new Error('the browser is blocking sound (audio is ' + ctxRa.state + '): click the page and try again');
       for (let i = 0; i < parts.length && !me.stopped; i++) {
         const got = await Promise.race([withTimeout(next, 120000), halted]);
         if (me.stopped) break;
         if (i + 1 < parts.length) { next = synthKokoro(parts[i + 1]); next.catch(() => {}); }
-        const buf = stretchBuf(got.buf, rate / got.g), src = me.src = ra.createBufferSource();
-        src.buffer = buf; src.connect(ra.destination);
+        const buf = stretchBuf(got.buf, rate / got.g), src = me.src = ctxRa.createBufferSource();
+        src.buffer = buf; src.connect(ctxRa.destination);
         await new Promise(r => { me.wake = r; src.onended = r; setTimeout(r, (buf.duration + 1.5) * 1000); src.start(0); });
       }
     })().finally(() => { if (raCur === me) raCur = null; });

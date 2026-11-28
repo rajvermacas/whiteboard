@@ -389,6 +389,7 @@ foreignObject .katex { font-size: 1em; }
 .askPop.min .apMin, .askPop.min .apLog, .askPop.min .apForm { display: none; }
 .askPop.min .apX { width: 22px; height: 22px; font-size: 11px; }
 .askPop.min.busy .apTitle::after { content: ' …'; }
+.askPop.min.reading .apTitle::after { content: ' 🔊'; }
 .askPop.min.unread { border-color: #1d6fb8; background: #eef5fc; }
 .askPop.min.unread .apTitle::after { content: ' ●'; color: #1d6fb8; }
 /* the popup handed the question to the teacher (it is drawn in the lesson, on the side) */

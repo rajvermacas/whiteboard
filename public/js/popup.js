@@ -272,31 +272,35 @@ async function askQuick(p, q) {
 let speakingBtn = null;
 function addSpeakBtn(p, ad, text) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'apSpeak';
-  const idle = () => { b.textContent = '🔊'; b.title = 'Read aloud'; b.setAttribute('aria-label', 'Read aloud'); b.classList.remove('on'); if (speakingBtn === b) speakingBtn = null; };
+  const idle = () => { b.textContent = '🔊'; b.title = 'Read aloud'; b.setAttribute('aria-label', 'Read aloud'); b.classList.remove('on'); if (speakingBtn === b) speakingBtn = null; if (!p.el.querySelector('.apSpeak.on')) p.el.classList.remove('reading'); };
   idle();
   b.onclick = async () => {
     if (b.classList.contains('on')) { dlog('ask popup: read aloud stopped'); Voice.stopReading(); return; }
     if (speakingBtn) Voice.stopReading();
-    if (Voice.speaking() || streamingLive()) setPaused(true);
+    if (Voice.speaking() || streamingLive() || queueRunning) setPaused(true);
     b.parentElement.querySelectorAll(':scope > .apSpeakErr').forEach(x => x.remove());
-    speakingBtn = b; b.classList.add('on'); b.textContent = '⏹'; b.title = 'Stop reading'; b.setAttribute('aria-label', 'Stop reading');
+    speakingBtn = b; p.el.classList.add('reading'); b.classList.add('on'); b.textContent = '⏹'; b.title = 'Stop reading'; b.setAttribute('aria-label', 'Stop reading');
     dlog('ask popup: read aloud', text.length, 'chars');
     try { await Voice.readAloud(readable(text)).done; }
     catch (e) {
       dlog('ask popup: read aloud failed', String(e.message || e));
       const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); b.after(n);
     }
-    finally { if (speakingBtn === b) idle(); }
+    finally { idle(); }   // also when another answer's 🔊 took over: this one must not stay on ⏹
   };
   ad.after(b);
 }
 // the answer's Markdown as plain words: code blocks, link targets and maths markup are not read out
 function readable(md) {
-  return md.replace(/```[\s\S]*?```/g, ' (code) ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
-    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '').replace(/\$+/g, '').replace(/\\(frac|dfrac)\{([^}]*)\}\{([^}]*)\}/g, '$2 over $3')
-    .replace(/\\(alpha|beta|gamma|delta|epsilon|theta|eta|lambda|mu|pi|sigma|phi|omega|nabla|sum|infty|sqrt)\b/gi, ' $1 ')
+  let t = md.replace(/```[\s\S]*?(```|$)/g, ' (code) ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '').replace(/\$+/g, '')
+    .replace(/\\sqrt\{([^{}]*)\}/g, ' square root of $1 ').replace(/\\sqrt\b/g, ' square root of ')
+    .replace(/\\(alpha|beta|gamma|delta|epsilon|theta|eta|lambda|mu|pi|sigma|phi|omega|nabla|sum|infty)\b/gi, ' $1 ')
     .replace(/\\(leftarrow|gets)\b/g, ' becomes ').replace(/\\(rightarrow|to)\b/g, ' to ').replace(/\\(cdot|times)\b/g, ' times ')
-    .replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}^]/g, ' ');
+    .replace(/\^\{?2\}?(?![\w}])/g, ' squared ').replace(/\^\{?3\}?(?![\w}])/g, ' cubed ').replace(/\^\{([^{}]*)\}|\^(\w)/g, ' to the power $1$2 ');
+  // fractions last, innermost first, so the parts are plain words by then
+  for (let i = 0; i < 4; i++) t = t.replace(/\\d?frac\{([^{}]*)\}\{([^{}]*)\}/g, ' $1 over $2 ');
+  return t.replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}^]/g, ' ');
 }
 // a small, safe Markdown renderer for the popup: **bold**, *italic*, `code`, ``` blocks, # headings, - / 1. lists,
 // [links](https://…) and $…$ / $$…$$ maths (KaTeX). Everything is escaped first, so no HTML from the model gets in.
