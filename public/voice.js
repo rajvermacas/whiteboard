@@ -331,8 +331,49 @@ window.Voice = (() => {
     return { duration: buf.duration, done };
   }
 
+  // Read a whole answer aloud on demand (the ask popup's 🔊), in the chosen voice. Like the preview it plays on its own
+  // audio context, so a paused lesson keeps its sentence (the caller pauses a talking lesson first). The text is said sentence by
+  // sentence (the next one is made while this one plays). Only one reading at a time: a new one stops the last.
+  // Call it from the click itself (Safari). Returns { done, stop }: done resolves when it finishes or is stopped,
+  // and rejects if a sentence could not be made (no other voice steps in).
+  let ra = null, raCur = null;
+  function chunks(text) {
+    const out = [];
+    for (const s of speakable(text).match(/[^.!?;:]+[.!?;:]*\s*/g) || []) {
+      const t = s.trim(); if (!t) continue;
+      const last = out[out.length - 1];
+      if (last && last.length + t.length < 160) out[out.length - 1] = last + ' ' + t; else out.push(t);
+    }
+    return out;
+  }
+  function readAloud(text) {
+    stopReading();
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!ra || ra.state === 'closed') ra = new AC();
+    ra.resume().catch(() => {});
+    const parts = chunks(text);
+    if (!parts.length) throw new Error('nothing to read aloud');
+    const me = raCur = { stopped: false, src: null, wake: null };
+    const halted = new Promise(r => { me.halt = r; });   // a stop while a sentence is still being made ends at once
+    me.stop = () => { me.stopped = true; me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
+    log('read aloud:', parts.length, 'sentence(s) with', voiceName());
+    me.done = (async () => {
+      let next = synthKokoro(parts[0]);
+      for (let i = 0; i < parts.length && !me.stopped; i++) {
+        const got = await Promise.race([withTimeout(next, 120000), halted]);
+        if (me.stopped) break;
+        if (i + 1 < parts.length) { next = synthKokoro(parts[i + 1]); next.catch(() => {}); }
+        const buf = stretchBuf(got.buf, rate / got.g), src = me.src = ra.createBufferSource();
+        src.buffer = buf; src.connect(ra.destination);
+        await new Promise(r => { me.wake = r; src.onended = r; setTimeout(r, (buf.duration + 1.5) * 1000); src.start(0); });
+      }
+    })().finally(() => { if (raCur === me) raCur = null; });
+    return { done: me.done, stop: me.stop };
+  }
+  function stopReading() { if (raCur) { raCur.stop(); raCur = null; } }
+
   return {
-    configure, enabled, unlock, prepare, prefetch, play, stop, position, pause, resume, speakable, describe, preview, setRate,
+    configure, enabled, unlock, prepare, prefetch, play, stop, position, pause, resume, speakable, describe, preview, setRate, readAloud, stopReading,
     speaking: () => speakingNow,
     status: () => status,
     device: () => 'server',

@@ -2,7 +2,7 @@
 'use strict';
 // ======================================================================
 // right-click a drawing → "Ask whiteboard": a small popup for quick Q&A about it (one drawing or the selection).
-// It only talks: nothing is drawn, said aloud, added to the chat or saved, and the lesson carries on untouched.
+// It only talks: nothing is drawn, said aloud (unless its 🔊 is clicked), added to the chat or saved, and the lesson carries on untouched.
 // Each popup stays until its ✕: clicking elsewhere (or Esc) folds it into a small pill that stays by its drawings,
 // moving with the board; click the pill to open it again. A new session closes them all.
 // ======================================================================
@@ -119,11 +119,12 @@ function expandPop(p) {
 }
 function closePop(p) {
   if (p.abort) p.abort.abort();
+  if (speakingBtn && p.el.contains(speakingBtn)) Voice.stopReading();
   p.el.remove(); pops.splice(pops.indexOf(p), 1);
   dlog('ask popup: closed after', p.thread.length, 'question(s)');
   $('#boardWrap').focus({ preventScroll: true });
 }
-function closeAllPops() { while (pops.length) { const p = pops.pop(); if (p.abort) p.abort.abort(); p.el.remove(); } }
+function closeAllPops() { if (speakingBtn) Voice.stopReading(); while (pops.length) { const p = pops.pop(); if (p.abort) p.abort.abort(); p.el.remove(); } }
 
 // what the model gets: the drawings themselves, what touches or sits around them, what the teacher said while
 // drawing them, the lesson and the last few chat messages, then this popup's own thread
@@ -254,6 +255,7 @@ async function askQuick(p, q) {
     if (h) handToTeacher(p, item, h, ad, ids);
     else if (!item.a.trim()) { item.a = ''; ad.classList.remove('thinking'); ad.classList.add('err'); ad.textContent = 'No answer came back. Try asking again.'; }
     else { if (maybeHandoff(item.a)) { painted = item.a.length; ad.classList.remove('thinking'); ad.innerHTML = mdToHtml(item.a); } else paint(); }
+    if (!h && item.a.trim()) addSpeakBtn(p, ad, item.a);
     dlog('ask popup: answered in', Math.round(performance.now() - t0), 'ms,', item.a.length, 'chars');
   } catch (e) {
     if (ac.signal.aborted) return;
@@ -264,6 +266,37 @@ async function askQuick(p, q) {
     if (p.abort === ac) { p.abort = null; send.disabled = false; p.el.classList.remove('busy'); }
     if (pops.includes(p)) { if (p.min) { p.unread = true; p.el.classList.add('unread'); } else p.el.querySelector('textarea').focus({ preventScroll: true }); }
   }
+}
+// 🔊 under a finished answer: reads it aloud in the voice chosen in Settings (click again to stop). A talking
+// lesson is paused first (▶ carries it on), so the two voices never overlap. A voice that cannot speak says why here.
+let speakingBtn = null;
+function addSpeakBtn(p, ad, text) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'apSpeak';
+  const idle = () => { b.textContent = '🔊'; b.title = 'Read aloud'; b.setAttribute('aria-label', 'Read aloud'); b.classList.remove('on'); if (speakingBtn === b) speakingBtn = null; };
+  idle();
+  b.onclick = async () => {
+    if (b.classList.contains('on')) { dlog('ask popup: read aloud stopped'); Voice.stopReading(); return; }
+    if (speakingBtn) Voice.stopReading();
+    if (Voice.speaking() || streamingLive()) setPaused(true);
+    b.parentElement.querySelectorAll(':scope > .apSpeakErr').forEach(x => x.remove());
+    speakingBtn = b; b.classList.add('on'); b.textContent = '⏹'; b.title = 'Stop reading'; b.setAttribute('aria-label', 'Stop reading');
+    dlog('ask popup: read aloud', text.length, 'chars');
+    try { await Voice.readAloud(readable(text)).done; }
+    catch (e) {
+      dlog('ask popup: read aloud failed', String(e.message || e));
+      const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); b.after(n);
+    }
+    finally { if (speakingBtn === b) idle(); }
+  };
+  ad.after(b);
+}
+// the answer's Markdown as plain words: code blocks, link targets and maths markup are not read out
+function readable(md) {
+  return md.replace(/```[\s\S]*?```/g, ' (code) ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '')
+    .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '').replace(/\$+/g, '').replace(/\\(frac|dfrac)\{([^}]*)\}\{([^}]*)\}/g, '$2 over $3')
+    .replace(/\\(alpha|beta|gamma|delta|epsilon|theta|eta|lambda|mu|pi|sigma|phi|omega|nabla|sum|infty|sqrt)\b/gi, ' $1 ')
+    .replace(/\\(leftarrow|gets)\b/g, ' becomes ').replace(/\\(rightarrow|to)\b/g, ' to ').replace(/\\(cdot|times)\b/g, ' times ')
+    .replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}^]/g, ' ');
 }
 // a small, safe Markdown renderer for the popup: **bold**, *italic*, `code`, ``` blocks, # headings, - / 1. lists,
 // [links](https://…) and $…$ / $$…$$ maths (KaTeX). Everything is escaped first, so no HTML from the model gets in.
