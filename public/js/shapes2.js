@@ -19,7 +19,7 @@ const finite = v => typeof v === 'number' ? Number.isFinite(v) : typeof v === 's
 function cleanShapes(list) {
   if (!Array.isArray(list) || !list.length) return { why: 'shapes must be a non-empty list like [["c",50,50,30],["l",20,80,80,80]]' };
   if (list.length > 40) return { why: `shapes has ${list.length} entries; at most 40` };
-  const N = v => clamp(Number(v), -20, 120), out = [];
+  const N = v => Number(v), inBox = v => Number(v) >= -10 && Number(v) <= 110, out = [];   // a little over the edge is fine (a stroke's end)
   for (let i = 0; i < list.length; i++) {
     const sh = list[i], at = `shapes[${i}]`;
     if (!Array.isArray(sh) || !sh.length) return { why: `${at} is not a list` };
@@ -28,14 +28,17 @@ function cleanShapes(list) {
     if ('rcel'.includes(t) && t.length === 1) {
       const want = { r: [4, 5], c: [3, 3], e: [4, 4], l: [4, 4] }[t];
       if (a.length < want[0] || a.length > want[1] || !a.every(finite)) return { why: `${at} "${t}" needs ${want[0] === want[1] ? want[0] : want.join(' or ')} numbers` };
+      if (!a.every(inBox)) return { why: `${at} has a number outside the 0..100 box` };
       s = [t, ...a.map(N)]; if (t === 'r' && a.length === 4) s.push(0);
     } else if (t === 'p') {
       const pts = a[0];
       if (!Array.isArray(pts) || pts.length < 4 || pts.length > 120 || pts.length % 2 || !pts.every(finite)) return { why: `${at} "p" needs a flat list of 2-60 x,y pairs` };
+      if (!pts.every(inBox)) return { why: `${at} has a point outside the 0..100 box` };
       s = ['p', pts.map(N), a[1] === true];
     } else if (t === 'q') {
       const d = String(a[0] ?? '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim(), nums = d.match(/-?\d*\.?\d+/g) || [];
       if (d.length > 800 || !/^M[\sMLQCZ\d.\-]*$/.test(d) || nums.length < 2 || nums.length % 2) return { why: `${at} "q" must be an absolute path using only M, L, Q, C and Z (x y pairs in 0..100)` };
+      if (!nums.every(inBox)) return { why: `${at} has a point outside the 0..100 box` };
       s = ['q', d.replace(/-?\d*\.?\d+/g, m => String(N(m)))];
     } else return { why: `${at} has unknown type "${t}" (use r, c, e, l, p or q)` };
     if (fill) s.push('fill');
@@ -45,6 +48,16 @@ function cleanShapes(list) {
 }
 const iconKey = name => window.WB_ICONS && WB_ICONS.resolve(name);
 const pair = v => Array.isArray(v) && v.length >= 2 && finite(v[0]) && finite(v[1]) ? [Number(v[0]), Number(v[1])] : v && typeof v === 'object' && finite(v.x) && finite(v.y) ? [Number(v.x), Number(v.y)] : null;
+// An update's fields merged over the drawing's command. A field that replaces another way of saying the same thing
+// drops the old one, so it wins: a new icon for a parts picture drops its shapes (and the other way round), new
+// cycle "steps" drop the old items, and an axes plane's x / y given as ranges are its new ranges (not a position).
+const UPDATE_REPLACES = { parts: [['icon', 'name', 'shapes']], cycle: [['items', 'steps']] };
+function mergeUpdate(base, fields) {
+  const f = { ...fields }, out = { ...base };
+  if (base.cmd === 'axes') { for (const k of ['x', 'y']) if (Array.isArray(f[k])) { f[k + 'Range'] = f[k]; delete f[k]; } if (f.xRange) delete out.xr; if (f.yRange) delete out.yr; }
+  for (const group of UPDATE_REPLACES[base.cmd] || []) if (group.some(k => k in f)) for (const k of group) if (!(k in f)) delete out[k];
+  return Object.assign(out, f);
+}
 const range = v => Array.isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]) && Number(v[1]) > Number(v[0]) ? [num(v[0], 0), num(v[1], 1)] : null;
 
 const MORE_SHAPES = {
@@ -103,17 +116,24 @@ const MORE_SHAPES = {
   axes(c, raw, label) {
     // the ranges are xRange / yRange; x and y are the drawing's position as for every other kind, but a 2-number
     // list there is clearly meant as a range: read it as one, and place the drawing as if no position was given
-    const xr = raw.xRange ?? raw.xr ?? (Array.isArray(raw.x) ? raw.x : null), yr = raw.yRange ?? raw.yr ?? (Array.isArray(raw.y) ? raw.y : null);
+    // (xr / yr are the names a drawn plane keeps them under, read back when it is redrawn or updated)
+    const xr = raw.xRange ?? (Array.isArray(raw.x) ? raw.x : raw.xr), yr = raw.yRange ?? (Array.isArray(raw.y) ? raw.y : raw.yr);
     if (Array.isArray(raw.x) || Array.isArray(raw.y)) { c.x = null; c.y = null; }
-    c.xr = xr == null ? [-5, 5] : range(xr); c.yr = yr == null ? [-5, 5] : range(yr);
-    if (!c.xr || !c.yr) return bad('axes "xRange" and "yRange" are ranges like [-5, 5] (low, high)');
-    const unit = 300 / (c.xr[1] - c.xr[0]);
-    c.w = raw.w != null ? num(raw.w, 300, 120, 1200) : 300; c.h = raw.h != null ? num(raw.h, 300, 120, 1200) : clamp((c.yr[1] - c.yr[0]) * unit, 120, 420);
-    const P = (list, n, f) => (Array.isArray(list) ? list : []).slice(0, n).map(f);
+    c.xr = range(xr); c.yr = range(yr);
+    if (!c.xr || !c.yr) return bad('axes needs "xRange" and "yRange", each a range like [-5, 5] (low, high)');
+    // one unit is as long across as it is up, so slopes and angles are drawn true (unless w and h are both given)
+    const unit = raw.w != null ? num(raw.w, 300, 120, 1200) / (c.xr[1] - c.xr[0]) : Math.min(300 / (c.xr[1] - c.xr[0]), 420 / (c.yr[1] - c.yr[0]));
+    c.w = raw.w != null ? num(raw.w, 300, 120, 1200) : (c.xr[1] - c.xr[0]) * unit; c.h = raw.h != null ? num(raw.h, 300, 60, 1200) : (c.yr[1] - c.yr[0]) * unit;
+    if (c.w < 60 || c.h < 60) return bad('axes: the ranges are too lopsided to draw (one side under 60 units): give "w" and "h"');
+    const lim = { points: 16, vectors: 8, lines: 6 };
+    for (const k in lim) if (Array.isArray(raw[k]) && raw[k].length > lim[k]) return bad(`axes: at most ${lim[k]} ${k}`);
+    const P = (list, n, f) => (Array.isArray(list) ? list : []).map(f);
     c.points = P(raw.points, 16, p => { const at = p && pair(p.at ?? p); return at && { at, label: clip(p.label, 16) || null, color: p.color ? col(p.color) : null }; });
     c.vectors = P(raw.vectors, 8, v => { const to = v && pair(v.to ?? v); return to && { from: pair(v.from) || [0, 0], to, label: clip(v.label, 16) || null, color: v.color ? col(v.color) : null }; });
     c.lines = P(raw.lines, 6, l => { const pts = l && Array.isArray(l.points) ? l.points.slice(0, 40).map(pair) : []; return pts.length >= 2 && pts.every(Boolean) && { points: pts, label: clip(l.label, 16) || null, color: l.color ? col(l.color) : null, dash: !!l.dash }; });
     if ([c.points, c.vectors, c.lines].some(a => a.some(v => !v))) return bad('axes: each point needs "at":[x,y], each vector "to":[x,y], each line 2+ "points"');
+    const off = [...c.points.map(p => p.at), ...c.vectors.flatMap(v => [v.from, v.to]), ...c.lines.flatMap(l => l.points)].find(([x, y]) => x < c.xr[0] || x > c.xr[1] || y < c.yr[0] || y > c.yr[1]);
+    if (off) return bad(`axes: (${off.join(', ')}) is outside xRange / yRange: widen the ranges`);
     c.fn = raw.fn ? str(raw.fn, 20).toLowerCase() : null;
     if (c.fn && !PLOT_FN[c.fn]) return bad(`axes "fn" must be one of ${Object.keys(PLOT_FN).join(', ')}`);
     c.fnLabel = clip(raw.fnLabel, 16) || null; c.xLabel = clip(raw.xLabel, 12) || null; c.yLabel = clip(raw.yLabel, 12) || null; c.label = label;
@@ -233,11 +253,13 @@ Object.assign(builders, {
     const axY = ya <= 0 && yb >= 0 ? Y(0) : y0 + h, axX = xa <= 0 && xb >= 0 ? X(0) : x0;
     addStroke(g, parts, roughSeg(x0 - 6, axY, x0 + w + 12, axY, r, 0.5) + ' ' + roughSeg(axX, y0 + h + 6, axX, y0 - 12, r, 0.5), '#1f2328', { width: 2.2 });
     arrowHead(g, parts, [x0 + w + 12, axY], 0, '#1f2328', 10, 2.2); arrowHead(g, parts, [axX, y0 - 12], -Math.PI / 2, '#1f2328', 10, 2.2);
-    for (const v of tx) if (v !== 0) addText(g, parts, X(v), axY + 20, String(v), { size: 14, color: '#7d848c', anchor: 'middle' });
-    for (const v of ty) if (v !== 0) addText(g, parts, axX - 8, Y(v) + 5, String(v), { size: 14, color: '#7d848c', anchor: 'end' });
+    // every piece of writing placed so far, so labels added later can keep off it
+    const taken = [], mark = (x, y, t, size, anchor) => { const w = measureW(g, t, size); taken.push({ x: anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x, y: y - size, width: w, height: size * 1.25 }); };
+    const free = b => !taken.some(t => overlaps(b, t, 2));
+    for (const v of tx) if (v !== 0) { addText(g, parts, X(v), axY + 20, String(v), { size: 14, color: '#7d848c', anchor: 'middle' }); mark(X(v), axY + 20, String(v), 14, 'middle'); }
+    for (const v of ty) if (v !== 0) { addText(g, parts, axX - 8, Y(v) + 5, String(v), { size: 14, color: '#7d848c', anchor: 'end' }); mark(axX - 8, Y(v) + 5, String(v), 14, 'end'); }
     if (c.xLabel) addText(g, parts, x0 + w + 18, axY + 6, c.xLabel, { size: 18, color: '#5b636b', weight: 700 });
     if (c.yLabel) addText(g, parts, axX, y0 - 22, c.yLabel, { size: 18, color: '#5b636b', anchor: 'middle', weight: 700 });
-    const inside = (x, y) => x >= xa && x <= xb && y >= ya && y <= yb;
     if (c.fn) {   // the curve, cut where it leaves the plane
       const f = PLOT_FN[c.fn], segs = [[]];
       for (let i = 0; i <= 120; i++) { const x = xa + (xb - xa) * i / 120, y = f(x); if (Number.isFinite(y) && y >= ya && y <= yb) segs[segs.length - 1].push([X(x), Y(y)]); else if (segs[segs.length - 1].length) segs.push([]); }
@@ -258,10 +280,14 @@ Object.assign(builders, {
       if (v.label) addText(g, parts, (p0[0] + p1[0]) / 2 + 8, (p0[1] + p1[1]) / 2 - 8, v.label, { size: 18, color, weight: 700 });
     }
     for (const p of c.points) {
-      if (!inside(p.at[0], p.at[1])) continue;
       const color = p.color || c.color, px = X(p.at[0]), py = Y(p.at[1]);
       parts.push({ el: el('circle', { cx: f1(px), cy: f1(py), r: 5.5, fill: color }, g), kind: 'fade' });
-      addText(g, parts, px + 9, py - 9, p.label || `(${p.at[0]}, ${p.at[1]})`, { size: 17, color });
+      // the label goes in the first corner round the point that is clear of the ticks and the other labels
+      const t = p.label || `(${p.at[0]}, ${p.at[1]})`, w = measureW(g, t, 17);
+      const spots = [[px + 9, py - 9, 'start'], [px - 9, py - 9, 'end'], [px + 9, py + 22, 'start'], [px - 9, py + 22, 'end']];
+      const box = ([x, y, an]) => ({ x: an === 'end' ? x - w : x, y: y - 17, width: w, height: 21 });
+      const at = spots.find(sp => free(box(sp))) || spots[0];
+      addText(g, parts, at[0], at[1], t, { size: 17, color, anchor: at[2] }); taken.push(box(at));
     }
   },
 });

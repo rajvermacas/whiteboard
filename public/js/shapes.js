@@ -107,9 +107,9 @@ const builders = {
     if (fc) addFill(g, parts, `M${c.x} ${c.y} h${w} v${h} h${-w} Z`, fc);
     addStroke(g, parts, roughRect(c.x, c.y, w, h, r), c.color);
     const cx = c.x + w / 2, nLines = c.label ? c.label.split('\n').length : 0;
-    let ly = c.y + h / 2 + ls * 0.33 - (c.sub ? ss * 0.6 : 0) - (nLines - 1) * ls * 0.56;
+    let ly = c.y + h / 2 + ls * 0.33 - (c.sub ? ss * 0.75 : 0) - (nLines - 1) * ls * 0.56;
     if (c.label) addText(g, parts, cx, ly, c.label, { size: ls, color: c.color, anchor: 'middle', weight: 700 });
-    if (c.sub) addText(g, parts, cx, ly + ls * 0.56 * (nLines - 1) * 2 + ss * 1.15, c.sub, { size: ss, color: '#5b636b', anchor: 'middle' });
+    if (c.sub) addText(g, parts, cx, ly + ls * 0.56 * (nLines - 1) * 2 + ss * 1.45, c.sub, { size: ss, color: '#5b636b', anchor: 'middle' });
   },
   circle(c, g, parts, r) {
     const ls = c.size || 26, lw = c.label ? measureW(g, c.label, ls) : 0;
@@ -203,12 +203,7 @@ const builders = {
     const ang = Math.atan2(p2[1] - q[1], p2[0] - q[0]), L = 15;
     const h1 = [p2[0] - L * Math.cos(ang - 0.45), p2[1] - L * Math.sin(ang - 0.45)], h2 = [p2[0] - L * Math.cos(ang + 0.45), p2[1] - L * Math.sin(ang + 0.45)];
     addStroke(g, parts, `M${f1(h1[0])} ${f1(h1[1])} L${f1(p2[0])} ${f1(p2[1])} L${f1(h2[0])} ${f1(h2[1])}`, c.color, { width: c.width || 2.8 });
-    if (c.label) {
-      const mx = 0.25 * p1[0] + 0.5 * q[0] + 0.25 * p2[0], my = 0.25 * p1[1] + 0.5 * q[1] + 0.25 * p2[1];
-      if (geo.loop) { addText(g, parts, mx + 12, my + 7, c.label, { size: 20, color: c.color, anchor: 'start' }); return; }
-      const at = arrowLabelAt(p1, q, p2);
-      addText(g, parts, at.x, at.y, c.label, { size: 20, color: c.color, anchor: at.anchor });
-    }
+    if (c.label) { const at = arrowLabelSpot(geo); addText(g, parts, at.x, at.y, c.label, { size: 20, color: c.color, anchor: at.anchor }); }
   },
   // ---- feature 4: real maths (KaTeX) and code blocks ----
   math(c, g, parts) {
@@ -301,7 +296,7 @@ const builders = {
     c.nodes.forEach(n => {
       const tw = measureW(g, n.label, sizeT);
       n.w = n.shape === 'diamond' ? Math.max(110, tw * 1.5 + 30) : n.shape === 'circle' ? Math.max(64, tw + 30) : Math.max(64, tw + 26);
-      n.h = n.shape === 'diamond' ? 70 : n.shape === 'circle' ? n.w : 44; byId.set(n.id, n);
+      n.h = n.shape === 'diamond' ? 70 : n.shape === 'circle' ? Math.min(n.w, 64) : 44; byId.set(n.id, n);   // a long circle label: an ellipse, so rows stay apart
     });
     const N = c.nodes.length;
     if (c.layout === 'circle') {
@@ -334,7 +329,7 @@ const builders = {
       const bend = between || back || dup ? (back ? 1 : -1) * (60 + Math.hypot(B.cx - A.cx, B.cy - A.cy) * 0.18) * (dup ? -1 : 1) : 0;
       const mx = (A.cx + B.cx) / 2, my = (A.cy + B.cy) / 2, len = Math.hypot(B.cx - A.cx, B.cy - A.cy) || 1;
       const ctl = [mx - (B.cy - A.cy) / len * bend, my + (B.cx - A.cx) / len * bend];
-      const p1 = edgePoint(bx(A), bend ? ctl : [B.cx, B.cy]), p2 = edgePoint(bx(B), bend ? ctl : [A.cx, A.cy]);
+      const p1 = nodeEdge(A, bend ? ctl : [B.cx, B.cy]), p2 = nodeEdge(B, bend ? ctl : [A.cx, A.cy]);
       d += bend ? `M${f1(p1[0])} ${f1(p1[1])} Q${f1(ctl[0])} ${f1(ctl[1])} ${f1(p2[0])} ${f1(p2[1])} ` : `M${f1(p1[0])} ${f1(p1[1])} L${f1(p2[0])} ${f1(p2[1])} `;
       const from = bend ? ctl : p1, ang = Math.atan2(p2[1] - from[1], p2[0] - from[0]);
       if (c.directed) heads += `M${f1(p2[0] - 13 * Math.cos(ang - 0.45))} ${f1(p2[1] - 13 * Math.sin(ang - 0.45))} L${f1(p2[0])} ${f1(p2[1])} L${f1(p2[0] - 13 * Math.cos(ang + 0.45))} ${f1(p2[1] - 13 * Math.sin(ang + 0.45))} `;
@@ -433,8 +428,13 @@ const builders = {
     const p = c.pad, x = b.x - p, w = b.width + 2 * p;
     // the label goes just above the frame unless something is already there; then inside
     const lw = c.label ? measureW(g, c.label, 21) + 8 : 0, above = { x: x + 10, y: b.y - p - 30, width: lw, height: 26 };
-    const inside = c.label && [...objs.entries()].some(([k, o]) => k !== c.id && !c.around.includes(k) && overlaps(above, bbOf(o), 4));
-    const top = inside ? 30 : 0, y = b.y - p - top, h = b.height + 2 * p + top;
+    // the label goes above unless a drawing or any writing (an arrow's label) is there
+    const inside = c.label && ([...objs.entries()].some(([k, o]) => k !== c.id && !c.around.includes(k) && overlaps(above, bbOf(o), 4))
+      || textBoxes(c.id).some(([k, tb]) => !c.around.includes(k) && overlaps(above, tb, 4)));
+    // inside, the frame grows upward until its label's line is clear of other writing (an arrow's label above its content)
+    let top = inside ? 30 : 0;
+    if (inside) { const others = textBoxes(c.id); for (let i = 0; i < 8 && others.some(([, tb]) => overlaps({ x: x + 10, y: b.y - p - top + 6, width: lw, height: 24 }, tb, 2)); i++) top += 26; }
+    const y = b.y - p - top, h = b.height + 2 * p + top;
     addStroke(g, parts, roughRect(x, y, w, h, r), c.color, { width: 2, dash: c.dash });
     if (c.label) addText(g, parts, x + 14, inside ? y + 26 : y - 9, c.label, { size: 21, color: c.color, weight: 700 });
     layerObj.insertBefore(g, layerObj.firstChild);   // frames sit behind what they group
@@ -532,6 +532,14 @@ function endRef(ref) {
   return { box: bbOf(o) };
 }
 const centerOf = e => e.pt || [e.box.x + e.box.width / 2, e.box.y + e.box.height / 2];
+// where an edge leaves a graph node toward a point: on its real outline (box, diamond or ellipse), 9 units out
+function nodeEdge(n, toward) {
+  if (n.shape !== 'diamond' && n.shape !== 'circle') return edgePoint({ x: n.cx - n.w / 2, y: n.cy - n.h / 2, width: n.w, height: n.h }, toward);
+  const dx = toward[0] - n.cx, dy = toward[1] - n.cy, len = Math.hypot(dx, dy); if (!len) return [n.cx, n.cy];
+  const a = n.w / 2, b = n.h / 2, ux = dx / len, uy = dy / len;
+  const t = n.shape === 'diamond' ? 1 / (Math.abs(ux) / a + Math.abs(uy) / b) : 1 / Math.hypot(ux / a, uy / b);
+  return [n.cx + ux * (t + 9), n.cy + uy * (t + 9)];
+}
 function edgePoint(box, toward) {
   const cx = box.x + box.width / 2, cy = box.y + box.height / 2, dx = toward[0] - cx, dy = toward[1] - cy;
   if (!dx && !dy) return [cx, cy];
@@ -539,53 +547,101 @@ function edgePoint(box, toward) {
   const t = Math.min(hw / (Math.abs(dx) || 1e-9), hh / (Math.abs(dy) || 1e-9), 1);
   return [cx + dx * t, cy + dy * t];
 }
+const LOOP_SIDES = ['right', 'left', 'above', 'below'];
+const isLoopArrow = c => !Array.isArray(c.from) && String(c.from) === String(c.to);
 function arrowGeometry(c) {
   const a = endRef(c.from), b = endRef(c.to); if (!a || !b) return null;
-  // an arrow from a drawing back to itself ("repeat"): a loop out of its right side, not a dot at its centre
-  if (!Array.isArray(c.from) && String(c.from) === String(c.to)) {
-    const bx = a.box, x = bx.x + bx.width + 9, cy = bx.y + bx.height / 2, s = Math.min(bx.height * 0.25, 40);
-    return Object.assign([[x, cy - s], [x + 120, cy], [x, cy + s]], { loop: true });
+  // an arrow from a drawing back to itself ("repeat"): a loop out of one side (c.loop), not a dot at its centre
+  if (isLoopArrow(c)) {
+    const bx = a.box, side = LOOP_SIDES.includes(c.loop) ? c.loop : 'right', cx = bx.x + bx.width / 2, cy = bx.y + bx.height / 2;
+    if (side === 'right' || side === 'left') {
+      const x = side === 'right' ? bx.x + bx.width + 9 : bx.x - 9, out = side === 'right' ? 120 : -120, s = Math.min(bx.height * 0.25, 40);
+      return Object.assign([[x, cy - s], [x + out, cy], [x, cy + s]], { loop: side, row: c.loopRow || 0 });
+    }
+    const y = side === 'below' ? bx.y + bx.height + 9 : bx.y - 9, out = side === 'below' ? 120 : -120, s = Math.min(bx.width * 0.25, 40);
+    return Object.assign([[cx + s, y], [cx, y + out], [cx - s, y]], { loop: side, row: c.loopRow || 0 });
   }
   const ca = centerOf(a), cb = centerOf(b);
   const p1 = a.box ? edgePoint(a.box, cb) : ca, p2 = b.box ? edgePoint(b.box, ca) : cb;
-  const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy) || 1, k = clamp(num(c.curve, 0), -ARROW_CURVE_MAX, ARROW_CURVE_MAX) * len * 0.5;
+  // the bend is in proportion to the length, but at least as for a 100-unit arrow, so a short one can still go round
+  const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy) || 1, k = clamp(num(c.curve, 0), -ARROW_CURVE_MAX, ARROW_CURVE_MAX) * Math.max(len, 100) * 0.5;
   return [p1, [(p1[0] + p2[0]) / 2 - dy / len * k, (p1[1] + p2[1]) / 2 + dx / len * k], p2];
 }
-
-// the drawings (other than its two ends) that an arrow drawn with curve `curve` would run through or put its label on.
-// Each drawing counts with a small clear margin round it, so a routed arrow does not graze it.
-function arrowHits(c, curve = c.curve) {
-  const geo = arrowGeometry({ ...c, curve }); if (!geo || geo.loop) return [];
-  const [p1, q, p2] = geo, hit = new Set(), m = 8;
-  const solid = [...objs.values()].filter(o => BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.from && o.cmd.id !== c.to)
-    .map(o => { const b = bbOf(o); return [o.cmd.id, { x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m }]; });
-  for (let k = 2; k <= 18; k++) {
-    const t = k / 20, u = 1 - t, x = u * u * p1[0] + 2 * u * t * q[0] + t * t * p2[0], y = u * u * p1[1] + 2 * u * t * q[1] + t * t * p2[1];
-    for (const [id, b] of solid) if (x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height) hit.add(id);
-  }
-  const lb = c.label && arrowLabelBox(c.label, p1, q, p2);
-  if (lb) for (const [id, b] of solid) if (overlaps(lb, b, 0)) hit.add(id);
-  return [...hit];
+const bezierAt = ([p1, q, p2], t) => { const u = 1 - t; return [u * u * p1[0] + 2 * u * t * q[0] + t * t * p2[0], u * u * p1[1] + 2 * u * t * q[1] + t * t * p2[1]]; };
+// where the arrow builder writes an arrow's label (size 20 text): beside the middle of the curve, or beyond a loop
+function arrowLabelSpot(geo) {
+  const [p1, q, p2] = geo, [mx, my0] = bezierAt(geo, 0.5), my = my0 + (geo.row || 0) * 24 * (geo.loop === 'above' ? -1 : 1);   // a loop sharing a side: its label on the next line
+  if (geo.loop === 'right') return { x: mx + 12, y: my + 7, anchor: 'start' };
+  if (geo.loop === 'left') return { x: mx - 12, y: my + 7, anchor: 'end' };
+  if (geo.loop === 'above') return { x: mx, y: my - 12, anchor: 'middle' };
+  if (geo.loop === 'below') return { x: mx, y: my + 26, anchor: 'middle' };
+  return arrowLabelAt(p1, q, p2);
 }
-// where the arrow builder writes an arrow's label (size 20 text), as a box
-function arrowLabelBox(label, p1, q, p2) {
-  const { x, y, anchor } = arrowLabelAt(p1, q, p2), w = String(label).length * 10.5;
-  return { x: anchor === 'start' ? x : x - w / 2, y: y - 18, width: w, height: 24 };
+function arrowLabelBox(label, geo) {
+  const { x, y, anchor } = arrowLabelSpot(geo), w = String(label).length * 10.5;
+  return { x: anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2, y: y - 18, width: w, height: 24 };
 }
 function arrowLabelAt(p1, q, p2) {
   const mx = 0.25 * p1[0] + 0.5 * q[0] + 0.25 * p2[0], my = 0.25 * p1[1] + 0.5 * q[1] + 0.25 * p2[1];
   const dx = p2[0] - p1[0], dy = p2[1] - p1[1], len = Math.hypot(dx, dy) || 1;
   let nx = -dy / len, ny = dx / len; if (ny > 0) { nx = -nx; ny = -ny; }
-  return { x: mx + nx * 14, y: my + ny * 14, anchor: Math.abs(dy) > Math.abs(dx) ? 'start' : 'middle' };
+  return { x: mx + nx * 14, y: my + ny * 14, anchor: Math.abs(dy) > Math.abs(dx) ? (nx < 0 ? 'end' : 'start') : 'middle' };
 }
-// An arrow whose path or label would run into another drawing is bent just enough to go round it (the gentlest
-// curve that is clear, on either side), so it is drawn right the first time. The curve it gets is kept in the command.
-// Routing may bend further (up to ±3) than the model is asked to (±1).
+// every piece of writing on the board, as boxes in board units, with the drawing it belongs to
+function textBoxes(skipId) {
+  const out = [];
+  for (const [id, o] of objs) {
+    if (id === skipId) continue;
+    for (const t of o.g.querySelectorAll('text, foreignObject')) {
+      if (!(t.textContent || '').trim()) continue;
+      const fo = t.tagName === 'foreignObject', a = n => parseFloat(t.getAttribute(n)) || 0;
+      const b = fo ? { x: a('x'), y: a('y'), width: a('width'), height: a('height') } : t.getBBox();
+      out.push([id, { x: b.x + o.off[0], y: b.y + o.off[1], width: b.width, height: b.height }]);
+    }
+  }
+  return out;
+}
+// what an arrow is routed round: the drawings, all writing (its ends' labels too) and the other arrows joining the same ends
+function arrowEnv(c) {
+  const m = 8, ends = new Set([String(c.from), String(c.to)]);
+  const pad = b => ({ x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m });
+  const solid = [...objs.values()].filter(o => BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), ends.has(o.cmd.id)]);
+  const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !Array.isArray(o.cmd.from) && !Array.isArray(o.cmd.to)
+    && ends.has(String(o.cmd.from)) && ends.has(String(o.cmd.to))).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
+  return { solid, twins, texts: textBoxes(c.id).map(([id, b]) => [id, b, ends.has(id)]) };
+}
+// what an arrow drawn with curve `curve` (or, for a loop, on side `loop`) would run into: drawings its path crosses
+// (other than its two ends), writing under its path, and anything at all under its label (its ends' labels included).
+// Another arrow between the same two drawings on (nearly) the same path counts too, so the two are drawn apart.
+function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow = c.loopRow) {
+  const geo = arrowGeometry({ ...c, curve, loop, loopRow }); if (!geo) return [];
+  const hit = new Set(), inside = ([x, y], b) => x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height;
+  for (let k = 2; k <= 18; k++) {
+    const pt = bezierAt(geo, k / 20);
+    for (const [id, b, end] of env.solid) if (!end && inside(pt, b)) hit.add(id);
+    for (const [id, b, end] of env.texts) if (!end && inside(pt, b)) hit.add(id);
+  }
+  const lb = c.label && arrowLabelBox(c.label, geo);
+  if (lb) {
+    for (const [id, b, end] of env.solid) if (overlaps(lb, end ? { x: b.x + 8, y: b.y + 8, width: b.width - 16, height: b.height - 16 } : b, 0)) hit.add(id);
+    for (const [id, b] of env.texts) if (overlaps(lb, b, 2)) hit.add(id);
+  }
+  const mid = bezierAt(geo, 0.5);
+  for (const [id, g2] of env.twins) if (!!g2.loop === !!geo.loop && (geo.loop ? g2.loop === geo.loop && (g2.row || 0) === (geo.row || 0) : Math.hypot(bezierAt(g2, 0.5)[0] - mid[0], bezierAt(g2, 0.5)[1] - mid[1]) < 34)) hit.add(id);
+  return [...hit];
+}
+// An arrow whose path or label would run into something is bent just enough to go round it (the gentlest curve that
+// is clear, on either side), and a loop goes out of the first clear side, so it is drawn right the first time. What it
+// gets is kept in the command. Routing may bend further (up to ±3) than the model is asked to (±1). When nothing is
+// clear it is left as asked, and the draw result reports it (layoutIssues).
 function routeArrow(c) {
-  if (!arrowHits(c).length) return;
+  const env = arrowEnv(c);
+  if (!arrowHits(c, c.curve, c.loop, env).length) return;
+  // a loop: the first clear side; when every side is taken, share one with its label on the next line
+  if (isLoopArrow(c)) { for (const row of [0, 1, 2, 3]) for (const side of LOOP_SIDES) if (!arrowHits(c, c.curve, side, env, row).length) { c.loop = side; c.loopRow = row; return; } return; }
   for (const k of [0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) for (const s of [1, -1]) {
     const curve = clamp(num(c.curve, 0) + s * k, -ARROW_CURVE_MAX, ARROW_CURVE_MAX);
-    if (!arrowHits(c, curve).length) { c.curve = curve; return; }
+    if (!arrowHits(c, curve, c.loop, env).length) { c.curve = curve; return; }
   }
 }
 
