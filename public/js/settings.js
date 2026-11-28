@@ -366,7 +366,8 @@ const MCP_METHODS = {
       for (const raw of Array.isArray(st.commands) ? st.commands : []) {
         if (++n > 300) { errors.push('more than 300 commands in one call: the rest were skipped'); break; }
         const c = normalize(raw);
-        if (!c) { errors.push(`unknown or invalid command skipped: ${JSON.stringify(raw).slice(0, 140)}`); continue; }
+        if (!c) { errors.push(`${normalizeWhy || 'unknown or invalid command'}, skipped: ${JSON.stringify(raw).slice(0, 140)}`); continue; }
+        if (c.cmd === 'icon' && !WB_ICONS.resolve(c.name)) errors.push(`${c.id}: there is no icon "${c.name}", so it was drawn as a letter tile: use a listed icon, or draw it yourself with sketch`);
         // a session the model never named takes its first heading as its name
         if (c.cmd === 'write' && lesson.autoName && c.text) { lesson.topic = clip(c.text, 60); lesson.autoName = false; renderTitle(); }
         touched.push(c);

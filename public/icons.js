@@ -4,6 +4,8 @@
  *   ['e', cx, cy, rx, ry]      ellipse        ['l', x1, y1, x2, y2]     line
  *   ['p', [x,y, x,y, ...], closed]  polyline   ['q', 'svg path d in 0..100 space'] free path (absolute M/L/Q/C/Z only)
  * Shapes marked with a trailing 'fill' are lightly filled.
+ * More icons (science, nature, everyday things, society) are in icons-*.js, which add themselves with WB_ICONS.add.
+ * The teacher can also draw an icon of its own in this same format with the `sketch` command.
  */
 window.WB_ICONS = (() => {
   const I = {
@@ -71,5 +73,10 @@ window.WB_ICONS = (() => {
     house: 'home', shop: 'cart', layers: 'stack', pile: 'stack', write: 'pencil', edit: 'pencil', view: 'eye', see: 'eye', goal: 'target', delete: 'trash', bin: 'trash', line: 'queue',
   };
   const resolve = name => { const k = String(name || '').toLowerCase().trim().replace(/\s+/g, '-'); return I[k] ? k : ALIAS[k] && I[ALIAS[k]] ? ALIAS[k] : null; };
-  return { shapes: I, resolve, names: Object.keys(I) };
+  // more packs (icons-*.js) add themselves here; a name or alias that is already taken is a mistake in a pack
+  const add = (shapes, alias = {}) => {
+    for (const k of Object.keys(shapes)) { if (I[k]) throw new Error(`icon "${k}" is defined twice`); I[k] = shapes[k]; }
+    for (const k of Object.keys(alias)) { if (ALIAS[k] || I[k]) throw new Error(`icon alias "${k}" is already taken`); if (!I[alias[k]]) throw new Error(`icon alias "${k}" points at unknown "${alias[k]}"`); ALIAS[k] = alias[k]; }
+  };
+  return { shapes: I, resolve, add, get names() { return Object.keys(I); } };
 })();

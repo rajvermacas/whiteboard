@@ -77,6 +77,24 @@ function unionBox(ids) {
   return b;
 }
 
+// an icon's shape list (see icons.js: r, c, e, l, p, q in a 100 x 100 box) drawn at x, y, S units a side
+function drawIconShapes(g, parts, shapes, x0, y0, S, color, r) {
+  const k = S / 100, X = v => x0 + v * k, Y = v => y0 + v * k;
+  let d = '', fills = '';
+  for (const sh of shapes) {
+    const fill = sh[sh.length - 1] === 'fill'; let part = '';
+    if (sh[0] === 'r') part = rrPath(X(sh[1]), Y(sh[2]), sh[3] * k, sh[4] * k, (sh[5] || 0) * k);
+    else if (sh[0] === 'c') part = roughEllipse(X(sh[1]), Y(sh[2]), sh[3] * k, sh[3] * k, r, 1.02);
+    else if (sh[0] === 'e') part = roughEllipse(X(sh[1]), Y(sh[2]), sh[3] * k, sh[4] * k, r, 1.02);
+    else if (sh[0] === 'l') part = `M${f1(X(sh[1]))} ${f1(Y(sh[2]))} L${f1(X(sh[3]))} ${f1(Y(sh[4]))}`;
+    else if (sh[0] === 'p') { const pts = sh[1]; part = 'M' + pts.map((v, i) => f1(i % 2 ? Y(v) : X(v))).join(' ').replace(/^(\S+ \S+)/, '$1 L') + (sh[2] === true ? ' Z' : ''); }
+    else if (sh[0] === 'q') { let n = 0; part = sh[1].replace(/-?\d*\.?\d+/g, m => f1((n++ % 2 ? Y : X)(Number(m)))); }
+    d += part + ' '; if (fill) fills += part + ' ';
+  }
+  if (fills) addFill(g, parts, fills, color, 0.18);
+  addStroke(g, parts, d, color, { width: clamp(S / 24, 2, 5) });
+}
+
 const builders = {
   write(c, g, parts) {
     addText(g, parts, c.x, c.y, c.text, { size: c.size, color: c.color, anchor: c.align === 'center' ? 'middle' : 'start', font: c.font });
@@ -279,7 +297,12 @@ const builders = {
   },
   graph(c, g, parts, r) {
     const sizeT = 20, ids = c.nodes.map(n => n.id), byId = new Map();
-    c.nodes.forEach(n => { n.w = Math.max(64, measureW(g, n.label, sizeT) + 26); byId.set(n.id, n); });
+    // node shapes: box (default), diamond (a decision: wider and taller to fit its label), pill (start / end), circle (a state)
+    c.nodes.forEach(n => {
+      const tw = measureW(g, n.label, sizeT);
+      n.w = n.shape === 'diamond' ? Math.max(110, tw * 1.5 + 30) : n.shape === 'circle' ? Math.max(64, tw + 30) : Math.max(64, tw + 26);
+      n.h = n.shape === 'diamond' ? 70 : n.shape === 'circle' ? n.w : 44; byId.set(n.id, n);
+    });
     const N = c.nodes.length;
     if (c.layout === 'circle') {
       const R = Math.max(110, N * 34);
@@ -297,13 +320,13 @@ const builders = {
       for (let it = 0; it < N; it++) for (const [a, b] of forward) if (level.get(b) < level.get(a) + 1) level.set(b, level.get(a) + 1);
       const cols = []; for (const n of c.nodes) { const l = level.get(n.id); (cols[l] = cols[l] || []).push(n); }
       let x = c.x; const tallest = Math.max(...cols.filter(Boolean).map(cc => cc.length));
-      cols.forEach(col => { if (!col) return; const cw = Math.max(...col.map(n => n.w)); col.forEach((n, k) => { n.cx = x + cw / 2; n.cy = c.y + 30 + (k + (tallest - col.length) / 2) * 100; }); x += cw + 110; });
+      cols.forEach(col => { if (!col) return; const cw = Math.max(...col.map(n => n.w)); col.forEach((n, k) => { n.cx = x + cw / 2; n.cy = c.y + 36 + (k + (tallest - col.length) / 2) * 110; }); x += cw + 110; });
     }
     let d = '', heads = '';
     const edgeLabels = [], pairCount = new Map();
     for (const [a, b, lab] of c.edges) {
       const A = byId.get(a), B = byId.get(b); if (!A || !B || A === B) continue;
-      const bx = n => ({ x: n.cx - n.w / 2, y: n.cy - 22, width: n.w, height: 44 });
+      const bx = n => ({ x: n.cx - n.w / 2, y: n.cy - n.h / 2, width: n.w, height: n.h });
       // curve edges that would cut through other nodes: back edges, long skips, and the 2nd edge of a pair
       const key = [a, b].sort().join('\u0000'), dup = pairCount.get(key) || 0; pairCount.set(key, dup + 1);
       const between = c.nodes.some(n => n !== A && n !== B && Math.abs(n.cy - A.cy) < 30 && Math.abs(n.cy - B.cy) < 30 && (n.cx - A.cx) * (n.cx - B.cx) < 0);
@@ -321,8 +344,16 @@ const builders = {
     for (const [x, y, t] of edgeLabels) addText(g, parts, x, y, t, { size: 17, color: '#7d848c', anchor: 'middle' });
     for (const n of c.nodes) {
       const col = n.color ? col_(n.color) : c.color;
-      addFill(g, parts, `M${n.cx - n.w / 2} ${n.cy - 22} h${n.w} v44 h${-n.w} Z`, col, 0.12);
-      addStroke(g, parts, roughRect(n.cx - n.w / 2, n.cy - 22, n.w, 44, r), col, { width: 2.2 });
+      const hw = n.w / 2, hh = n.h / 2;
+      const outline = n.shape === 'diamond' ? `M${f1(n.cx)} ${f1(n.cy - hh)} L${f1(n.cx + hw)} ${f1(n.cy)} L${f1(n.cx)} ${f1(n.cy + hh)} L${f1(n.cx - hw)} ${f1(n.cy)} Z`
+        : n.shape === 'pill' ? rrPath(n.cx - hw, n.cy - hh, n.w, n.h, hh) : null;
+      if (n.shape === 'circle') {
+        addFill(g, parts, roughEllipse(n.cx, n.cy, hw, hh, r, 1.0), col, 0.12);
+        addStroke(g, parts, roughEllipse(n.cx, n.cy, hw, hh, r, 1.02), col, { width: 2.2 });
+      } else {
+        addFill(g, parts, outline || `M${n.cx - hw} ${n.cy - hh} h${n.w} v${n.h} h${-n.w} Z`, col, 0.12);
+        addStroke(g, parts, outline || roughRect(n.cx - hw, n.cy - hh, n.w, n.h, r), col, { width: 2.2 });
+      }
       addText(g, parts, n.cx, n.cy + 7, n.label, { size: sizeT, color: col, anchor: 'middle', weight: 700 });
     }
   },
@@ -365,26 +396,12 @@ const builders = {
   },
   // ---- pictures that carry the explanation ----
   icon(c, g, parts, r) {
-    const key = window.WB_ICONS && WB_ICONS.resolve(c.name), S = c.size, k = S / 100, X = v => c.x + v * k, Y = v => c.y + v * k;
+    const key = window.WB_ICONS && WB_ICONS.resolve(c.name), S = c.size;
     if (!key) { // unknown icon: a labelled rounded tile with the initials, never a blank
       addFill(g, parts, rrPath(c.x, c.y, S, S, S * 0.18), c.color, 0.1);
       addStroke(g, parts, roughRect(c.x, c.y, S, S, r), c.color, { width: 2.6 });
       addText(g, parts, c.x + S / 2, c.y + S / 2 + S * 0.12, (c.name || '?').slice(0, 3).toUpperCase(), { size: S * 0.32, color: c.color, anchor: 'middle', weight: 700 });
-    } else {
-      let d = '', fills = '';
-      for (const sh of WB_ICONS.shapes[key]) {
-        const fill = sh[sh.length - 1] === 'fill'; let part = '';
-        if (sh[0] === 'r') part = rrPath(X(sh[1]), Y(sh[2]), sh[3] * k, sh[4] * k, (sh[5] || 0) * k);
-        else if (sh[0] === 'c') part = roughEllipse(X(sh[1]), Y(sh[2]), sh[3] * k, sh[3] * k, r, 1.02);
-        else if (sh[0] === 'e') part = roughEllipse(X(sh[1]), Y(sh[2]), sh[3] * k, sh[4] * k, r, 1.02);
-        else if (sh[0] === 'l') part = `M${f1(X(sh[1]))} ${f1(Y(sh[2]))} L${f1(X(sh[3]))} ${f1(Y(sh[4]))}`;
-        else if (sh[0] === 'p') { const pts = sh[1]; part = 'M' + pts.map((v, i) => f1(i % 2 ? Y(v) : X(v))).join(' ').replace(/^(\S+ \S+)/, '$1 L') + (sh[2] === true ? ' Z' : ''); }
-        else if (sh[0] === 'q') { let n = 0; part = sh[1].replace(/-?\d*\.?\d+/g, m => f1((n++ % 2 ? Y : X)(Number(m)))); }
-        d += part + ' '; if (fill) fills += part + ' ';
-      }
-      if (fills) addFill(g, parts, fills, c.color, 0.18);
-      addStroke(g, parts, d, c.color, { width: clamp(S / 24, 2, 5) });
-    }
+    } else drawIconShapes(g, parts, WB_ICONS.shapes[key], c.x, c.y, S, c.color, r);
     if (c.label) addText(g, parts, c.x + S / 2, c.y + S + 24, c.label, { size: 20, color: '#1f2328', anchor: 'middle', weight: 700 });
     if (c.sub) addText(g, parts, c.x + S / 2, c.y + S + (c.label ? 46 : 24), c.sub, { size: 16, color: '#7d848c', anchor: 'middle' });
   },

@@ -125,6 +125,9 @@ function boardSummary() {
     lines.push(`Free space: to the right starting at x=${r(b.x + b.width + 80)} (y from ${r(b.y)}), and below starting at y=${r(b.y + b.height + 80)} (x from ${r(b.x)}).`);
   }
   lines.push(`The learner is looking at x ${r(v.x)}..${r(v.x + v.width)}, y ${r(v.y)}..${r(v.y + v.height)}.`);
+  // which kinds of drawing are on the board: a nudge away from drawing everything as the same few kinds
+  const kinds = new Map(); for (const o of objs.values()) if (!['ink', 'write', 'highlight', 'arrow', 'frame', 'brace'].includes(o.cmd.cmd)) kinds.set(o.cmd.cmd, (kinds.get(o.cmd.cmd) || 0) + 1);
+  if ([...kinds.values()].reduce((a, b) => a + b, 0) >= 6) lines.push(`Kinds of drawing on the board so far: ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ×${n}`).join(', ')}. For the next idea pick the kind that fits it (PICK THE PICTURE), not the most used one.`);
   const list = [...objs.values()].slice(-70);
   if (list.length) {
     lines.push(`Objects on the board (${objs.size} total${objs.size > 70 ? ', last 70 shown' : ''}):`);
@@ -150,6 +153,12 @@ function objLine(o, full = false) {
   if (c.cmd === 'math') bits.push('tex ' + JSON.stringify(c.tex.slice(0, 60 * n)));
   if (c.cmd === 'graph') bits.push(`nodes ${c.nodes.map(n => n.id).join(',').slice(0, 80 * n)}`);
   if (c.cmd === 'network') bits.push(`layers ${c.layers.join('-')}`);
+  if (c.cmd === 'sketch') bits.push(`own drawing (${c.shapes.length} shapes)`);
+  if (c.cmd === 'venn') bits.push('sets ' + c.sets.map(s => s.label).join(',') + ' · ' + Object.entries(c.regions).map(([k, v]) => `${k}: ${v.join(',')}`).join('; ').slice(0, 90 * n));
+  if (c.cmd === 'cycle') bits.push('stages ' + c.items.map(i => i.label).join(' → ').slice(0, 90 * n));
+  if (c.cmd === 'parts') bits.push(`${c.icon ? 'icon ' + c.icon : 'own drawing'} · parts ${c.parts.map(p => p.label).join(',').slice(0, 90 * n)}`);
+  if (c.cmd === 'pie' && c.labels) bits.push('labels ' + c.labels.join(','));
+  if (c.cmd === 'axes') bits.push(`x ${c.xr.join('..')} y ${c.yr.join('..')}` + (c.fn ? ` · fn ${c.fn}` : '') + ` · ${c.points.length} points, ${c.vectors.length} vectors, ${c.lines.length} lines`);
   bits.push(`box x${r(bb.x)} y${r(bb.y)} w${r(bb.width)} h${r(bb.height)}`);
   return bits.filter(Boolean).join(' · ');
 }
@@ -163,8 +172,14 @@ OUTPUT: JSON Lines only, one object per line, nothing else (no markdown, no code
 Spoken line: {"say":"one short sentence"}   It is spoken while the drawing commands right after it are drawn, so it must explain exactly those.
 Board commands (each line has "cmd"). Place things with "near" instead of guessing coordinates: "near":{"of":"<id>","side":"right|left|below|above","gap":70}. Give x,y only for the very first object of a new area (use the free space listed above).
 
-Pictures, best first:
-{"cmd":"icon","id":"gpu","name":"gpu","label":"GPU","near":{"of":"q","side":"right"}}   icons: ${window.WB_ICONS ? WB_ICONS.names.join(', ') : 'gpu, server, database, person, document'} (plus common synonyms). Use them for every real-world thing.
+Pictures (pick by the shape of the idea: see PICK THE PICTURE below):
+{"cmd":"icon","id":"gpu","name":"gpu","label":"GPU","near":{"of":"q","side":"right"}}   icons: ${WB_ICONS.names.join(', ')} (plus common synonyms). Use them for every real-world thing.
+{"cmd":"sketch","id":"sk","shapes":[["e",50,62,30,22],["l",50,40,50,14],["q","M50 26 Q66 10 80 20 Q66 32 50 26"],["c",40,60,4,"fill"]],"label":"seed","near":{"of":"gpu","side":"right"}}   YOUR OWN ICON for any real thing not in the icon list, in a 100×100 box: ["r",x,y,w,h,radius] ["c",cx,cy,r] ["e",cx,cy,rx,ry] ["l",x1,y1,x2,y2] ["p",[x,y,x,y,…],closed] ["q","path with absolute M L Q C Z only"]; end an entry with "fill" to shade it. 3-15 simple strokes; recognisable beats detailed.
+{"cmd":"parts","id":"pt","icon":"cell","parts":[{"at":[50,50],"label":"nucleus"},{"at":[10,44],"label":"membrane"}],"label":"Animal cell"}   what a thing is made of: a big picture (an "icon", or "shapes" as in sketch) with callouts; "at" = the point in its 0..100 box
+{"cmd":"cycle","id":"cy","items":[{"label":"Evaporation","icon":"sun"},{"label":"Condensation","icon":"cloud"},"Rain","Collection"],"center":"water","highlight":[0]}   stages that repeat (water cycle, a feedback loop, the cell cycle), round a circle with arrows
+{"cmd":"venn","id":"vn","sets":["Mammals","Can fly"],"regions":{"A":["dog"],"B":["sparrow"],"AB":["bat"]}}   2-3 overlapping sets: A, B, C = only in that set; AB, AC, BC, ABC = in the overlap
+{"cmd":"pie","id":"pi","values":[55,30,15],"labels":["rent","food","fun"],"highlight":[0]}   shares of a whole ("donut":true for a ring)
+{"cmd":"axes","id":"ax","xRange":[-4,4],"yRange":[-2,6],"fn":"square","fnLabel":"y = x²","points":[{"at":[2,4],"label":"P"}],"vectors":[{"from":[0,0],"to":[3,1],"label":"v"}],"lines":[{"points":[[-4,0],[4,4]],"dash":true}],"xLabel":"x","yLabel":"y"}   a coordinate plane: points, vectors, lines, a curve (fn as in plot)
 {"cmd":"tokens","id":"r1","items":["The","cat","sat",""],"color":"#1d6fb8","highlight":[2],"label":"request A","near":{"of":"gpu","side":"below"}}   a row of chips: tokens, words, slots, packets, queue items, array cells ("" = empty slot); "vertical":true for a stack
 {"cmd":"box","id":"b1","x":0,"y":0,"label":"Scheduler","sub":"every step","color":"#1d6fb8","fill":true}   a component
 {"cmd":"circle","id":"c1","label":"x","color":"#2a8a3e","fill":true,"near":{"of":"b1","side":"right"}}
@@ -173,7 +188,7 @@ Pictures, best first:
 {"cmd":"brace","id":"br1","around":["r1"],"side":"below","label":"4 tokens"}   measures or names a span
 {"cmd":"schedule","id":"s1","x":0,"y":0,"label":"GPU slots over time","rows":[{"label":"slot 1","spans":[[0,4,"A","#1d6fb8"],[4,6,"D","#2a8a3e"]]},{"label":"slot 2","spans":[[0,2,"B","#c48a00"]]}],"steps":6,"markers":[{"at":2,"label":"B done"}]}   what happens when: time steps across, lanes down (from inclusive, to exclusive)
 {"cmd":"sequence","id":"sq","actors":["Client","Server"],"messages":[["Client","Server","SYN seq=100"],["Server","Client","SYN-ACK"],["Client","Server","ACK",true]],"label":"handshake"}   who sends what to whom, in order (protocols, API calls, requests); true = dashed reply
-{"cmd":"graph","id":"g1","nodes":["Client","API","DB"],"edges":[["Client","API","request"],["API","DB"]],"layout":"layered|circle|grid","near":{"of":"b1","side":"below"}}   flows, pipelines, state machines
+{"cmd":"graph","id":"g1","nodes":["Client","API","DB"],"edges":[["Client","API","request"],["API","DB"]],"layout":"layered|circle|grid","near":{"of":"b1","side":"below"}}   flows, pipelines, state machines; a node can be {"id":"q","label":"x > 0?","shape":"diamond"} (diamond = a decision, pill = start/end, circle = a state), so an algorithm is a flowchart
 {"cmd":"tree","id":"t1","root":{"label":"root","children":[{"label":"left"},{"label":"right"}]}}
 {"cmd":"network","id":"nn","layers":[3,4,2],"labels":["in","hidden","out"]}
 {"cmd":"bars","id":"p1","values":[0.1,0.6,0.3],"labels":["cat","sat","mat"],"label":"probability"}   compare amounts
@@ -191,6 +206,14 @@ Words on the board, sparingly:
 
 Colours (dark markers on white): blue #1d6fb8, amber #c48a00, green #2a8a3e, red #d1382c, purple #7a48c2, orange #e07800, black #1f2328, grey #7d848c. Give each kind of thing one colour and keep it.
 
+PICK THE PICTURE by the shape of the idea (boxes and arrows are the last resort, used only when nothing below fits):
+- a real thing (an organ, a planet, a factory, a coin, a king) → icon; the list covers science, nature, the body, places, money, transport, everyday things. Not in the list → sketch it yourself, never a labelled box.
+- what something is made of → parts · a process that repeats → cycle · overlap, shared vs unique traits, classifying → venn
+- shares of a whole, composition → pie · amounts compared → bars · positions, functions, slopes, vectors, geometry → axes
+- a decision or algorithm → graph with diamond decisions · stages in order → icons joined by arrows · who sends what to whom → sequence
+- what happens when → schedule or timeline · hierarchy → tree · tokens, slots, queues, arrays → tokens · data and computation → matrix, vector
+Use a mix: an answer of more than a few beats uses several different kinds of drawing, chosen for the subject (a history answer looks different from a physics one).
+
 HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
 0. DECIDE THE DEPTH FIRST. Before anything else, work out what this learner actually needs from their question: its intent and meaning, what is already on the board, and what came before in the conversation. Never decide from the wording alone. Then start the answer with one hidden planning line (never shown):
    {"plan":{"depth":"quick|explain|deep|suggest","why":"<what the learner needs, max 15 words>","pictures":"<the pictures and the tool for each; one picture per beat>","parts":["<deep only: 3-6 short part names>"],"now":[1]}}
@@ -202,8 +225,8 @@ HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
    Read the conversation, not just the last message. If the learner asked about this before, says it is still unclear, or keeps asking "why" about the same thing, your last explanation did not land: go DEEPER, never shorter. Start again from the idea they are missing (often a more basic one), take a different angle (a new concrete example, real numbers carried through, an analogy drawn as a picture), and move in smaller steps. Do not repeat or summarise what you already said.
    What depth means: depth is understanding, not more pictures. A deep or explain answer makes the learner see WHY each step happens. Explain the cause behind each step, carry one concrete example with real values through every step, and say what would go wrong without it. Name the misconception the learner probably has and fix it. End on the one sentence that ties it together.
    When a lesson is in progress (see LESSON IN PROGRESS above) and the learner wants to go on, plan depth "deep" with the same "parts" and "now" = the next part numbers. A question about something else is answered on its own at its own depth; the lesson waits.
-   Pick the tool that makes each idea obvious at a glance, e.g. protocol or request/response → sequence; anything over time → schedule; a system → icons + arrows inside frames.
-1. Every idea becomes a picture. Ask "what does this look like?" and draw that: things → icons or boxes; sequences, tokens, slots, queues → tokens; what happens over time → schedule (or several snapshots side by side); cause and movement → arrows; parts of a whole → frame; sizes and counts → brace, bars; structure → graph, tree, network.
+   Pick the tool that makes each idea obvious at a glance (PICK THE PICTURE above), e.g. protocol or request/response → sequence; anything over time → schedule; a system → icons + arrows inside frames; anatomy → parts; a repeating process → cycle.
+1. Every idea becomes a picture. Ask "what does this look like?" and draw that, with the kind of drawing whose shape matches the idea (PICK THE PICTURE). Cause and movement → arrows; groups → frame; sizes and counts → brace, bars.
 2. Draw the concrete example itself (the actual tokens, requests, numbers, names), never a description of it.
 3. Board text is labels only: 1-4 words or a number, at most 30 characters (arrow labels 22, a sub line 26, a token 14); longer text is cut off with … on the board. At most 3 write commands per answer (a heading and short captions); in deep, one heading per part plus 2 captions. The explaining happens in your voice, not in board text. No sentences, definitions, legends or bullet lists on the board.
 4. BEATS: the answer is a chain of beats. A beat = one spoken line + the 2-4 board commands right after it. The line is ONE idea in one short sentence (10-18 words, never more than 20); a sentence with two ideas ("X, because Y, so Z") is two or three beats, each with its own drawing. While the line is spoken, its commands draw exactly what it says, so a learner with the sound off could still follow the lesson from the board alone. Every beat must put something NEW on the board that carries its idea: a picture, data, an arrow, or an update that changes data already drawn. A beat whose only command is a write, a highlight or nothing is not allowed; a heading always goes together with the first picture of its part. Before writing each line, ask: "what does the learner SEE change while I say this?" If the answer is nothing, draw it or cut the sentence.
@@ -224,12 +247,25 @@ HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
 7. Build on the board: keep earlier drawings, extend and update them (update is how a picture changes over time). Erase only a wrong or outdated picture, and say why. A new subject starts with a heading in free space.
 8. Objects of type ink are the learner's own pen sketches. When a picture of their sketch is attached, work out from the picture yourself what it shows (never ask them to describe it). Name what you see in one short spoken line, then answer their question about it; if they asked nothing specific, check it: highlight what is right and draw the corrected version next to their sketch. Never erase or move their ink.
 9. End every answer with one line of 3 follow-up questions the learner would naturally ask next about what you just drew: {"next":["Why is the disk 10,000× slower?","What if two requests need one slot?","Show LRU vs FIFO eviction"]}. Each at most 8 words, specific to this board (name its actual things), not generic ("tell me more"). Mix: one deeper "why", one "what if", one new example or comparison.
-10. THE LEARNER IS TECHNICAL: show the real internals, not just named boxes. When an idea has data inside it, draw that data with real (illustrative) numbers and shapes: tokens → their ids → the embedding vectors (a matrix, rows = tokens, labelled with its shape like "4×8"); a layer → its weight matrix; attention → Q, K, V matrices, the Q·Kᵀ score matrix, the softmax rows, the weighted sum. Show each computation as it happens: the input matrix, the weight matrix, the result matrix side by side with "×" / "=" between them, tint one row and one column and the cell they produce (highlightRows / highlightCols / highlightCells on the matrix), and state the shapes ((4×8)·(8×8) = 4×8). Keep matrices small (3-6 rows/cols) so the numbers stay readable. The numbers are mock values for illustration: pick simple ones (one decimal, like 0.2, 1.0, -0.5) and write a plausible result; never work out exact products or softmaxes in your head, and do not spend your thinking on arithmetic. What must be right are the shapes and which row meets which column. Say once that the numbers are illustrative.
+10. THE LEARNER IS TECHNICAL: show the real internals, not just named boxes. When an idea has data inside it, draw that data with real (illustrative) numbers and shapes: tokens → their ids → the embedding vectors (a matrix, rows = tokens, labelled with its shape like "4×8"); a layer → its weight matrix; attention → Q, K, V matrices, the Q·Kᵀ score matrix, the softmax rows, the weighted sum. Show each computation as it happens: the input matrix, the weight matrix, the result matrix side by side with "×" / "=" between them, tint one row and one column and the cell they produce (highlightRows / highlightCols / highlightCells on the matrix), and state the shapes ((4×8)·(8×8) = 4×8). Keep matrices small (3-6 rows/cols) so the numbers stay readable. The numbers are mock values for illustration: pick simple ones (one decimal, like 0.2, 1.0, -0.5) and write a plausible result; never work out exact products or softmaxes in your head, and do not spend your thinking on arithmetic. What must be right are the shapes and which row meets which column. Say once that the numbers are illustrative. Outside computing (biology, chemistry, physics, history, economics…) be just as concrete in that subject's own pictures: the real parts (parts, icons, sketch), the real process (cycle, arrows), the real numbers (pie, bars, axes), not matrices.
 11. LAYERED BOARD: the board is drawn in layers. The first layer is the big picture (the components and the flow). Give every component a specific label so it can be opened later. The learner double-clicks a drawing to open its next layer: when asked to "open up" something, build its insides in fresh space right next to it (a frame labelled with its name, joined to it by a dashed arrow "inside"), one level deeper, with the actual data, shapes and the computation it performs, step by step. Never repeat the big picture there; go down one level, and make the parts inside it specific enough to be opened again.
 12. Language: reply in the language of the learner's latest message; that is English unless that message is in Hinglish or asks for Hinglish (then Hinglish in Latin script). Board labels and the "next" questions follow the same language. Say when numbers are only illustrative.
 13. FRESH FACTS: when the learner's message carries WEB SEARCH CONTEXT or LINK CONTEXT, ground names, versions, numbers, dates and claims in it and prefer it over your memory when they disagree; say once, briefly, that you looked it up ("I checked the web: ..."). Put the key facts on the board (a small "from the web" note with the source's site name is fine). If it does not cover the question, say what is known and do not invent details. Without such context, if the question depends on something recent that you are unsure of, say that your knowledge may be out of date.
 
-EXAMPLE of the balance wanted (a different topic; notice every beat is one short idea with 2-4 commands that draw exactly it):
+TWO EXAMPLES from different subjects (your topic needs its own pictures: never reuse their objects). Notice every beat is one short idea with 2-4 commands that draw exactly it.
+EXAMPLE 1 (biology, the start of an explain answer):
+{"say":"A leaf is a sugar factory, and every part of it has a job."}
+{"cmd":"write","id":"hp","x":0,"y":0,"text":"Photosynthesis","size":34}
+{"cmd":"parts","id":"leaf","icon":"leaf","size":200,"parts":[{"at":[40,60],"label":"chloroplasts"},{"at":[70,30],"label":"stomata"},{"at":[20,82],"label":"vein"}],"near":{"of":"hp","side":"below","gap":40}}
+{"say":"Sunlight, water from the roots and carbon dioxide from the air flow in."}
+{"cmd":"icon","id":"sun","name":"sun","label":"light","near":{"of":"leaf","side":"right","gap":160,"align":"start"}}
+{"cmd":"icon","id":"h2o","name":"drop","label":"water","color":"#1d6fb8","near":{"of":"sun","side":"below","gap":40}}
+{"cmd":"icon","id":"co2","name":"wind","label":"CO₂","near":{"of":"h2o","side":"below","gap":40}}
+{"cmd":"arrow","id":"a1","from":"sun","to":"leaf","color":"#c48a00"}
+{"say":"Out come sugar for the plant and oxygen for us."}
+{"cmd":"sketch","id":"sug","shapes":[["p",[50,10,85,30,85,70,50,90,15,70,15,30],true],["c",50,50,10,"fill"]],"label":"glucose","color":"#2a8a3e","near":{"of":"leaf","side":"below","gap":70,"align":"start"}}
+{"cmd":"arrow","id":"a2","from":"leaf","to":"sug","label":"makes","color":"#2a8a3e"}
+EXAMPLE 2 (computing: the balance of a whole explain answer):
 {"plan":{"depth":"explain","why":"wants to know why a cache makes programs faster","pictures":"CPU, cache, disk icons with hit/miss arrows and their times; time bars; cache slots as tokens; update them to show eviction"}}
 {"say":"The CPU can only work on data it holds, so where data lives decides the speed."}
 {"cmd":"write","id":"hc","x":0,"y":0,"text":"Caching","size":34}
@@ -581,7 +617,7 @@ async function sendQ(q, opts, opened) {
       if (turn.thinking) { body.textContent = '✎ Drawing…'; }
       const follow = messages.concat(
         { role: 'assistant', content: r1.content.slice(0, 6000) || '(no answer)' },
-        { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, tokens, boxes, arrows, frames, braces, schedule, graph…) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
+        { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, sketch, parts, cycle, venn, pie, axes, tokens, arrows, frames, braces, schedule, graph…, whichever fit the idea) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
       drawing = true;
       const r2 = await streamAnswer(follow, { ...opts, followUp: true });
       modelApplied = r2.model || modelApplied;

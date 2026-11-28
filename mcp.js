@@ -15,12 +15,13 @@ const BOARD_URL = BASE + '/?mode=mcp';
 const AUTO_OPEN = !/^(0|false|no)$/i.test(process.env.WHITEBOARD_OPEN || '');
 const log = (...a) => process.stderr.write('[whiteboard-mcp] ' + a.join(' ') + '\n');
 
-// icon names, read from the board's own icon library
-let ICONS = 'gpu, cpu, server, database, person, document, cloud, brain, clock, lock, memory, queue';
-try {
-  const ctx = { window: {} }; vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'public', 'icons.js'), 'utf8'), ctx);
-  ICONS = ctx.window.WB_ICONS.names.join(', ');
-} catch (e) { log('could not read icon names:', e.message); }
+// icon names, read from the board's own icon library and its packs (the same files, in the same order, as index.html)
+const ICON_FILES = ['icons.js', 'icons-science.js', 'icons-world.js'];
+const ICONS = (() => {
+  const ctx = vm.createContext({ window: {} });
+  for (const f of ICON_FILES) vm.runInContext(fs.readFileSync(path.join(__dirname, 'public', f), 'utf8'), ctx, { filename: f });
+  return ctx.window.WB_ICONS.names.join(', ');
+})();
 
 // ---------------------------------------------------------------------------------------------------------------
 // what the model is told
@@ -31,7 +32,7 @@ How to answer when the learner wants something explained:
 1. Decide the depth from what they need, not the wording: quick (one fact, a yes/no: 1-2 sentences, the smallest drawing), explain (one idea with a real reason behind it: one worked picture built step by step), or deep (several connected ideas: 3-6 parts, teach the first 2-3, then stop at a checkpoint and offer to continue). When unsure, choose the fuller one. If they are still confused after an earlier answer, go deeper from a more basic idea with a new example, never shorter.
 2. Call whiteboard_get_board first when you have not seen the board in this conversation, or the learner refers to something on it ("this", "my drawing", "the arrow"). A new subject on a busy board: whiteboard_new_board with a 2-5 word title.
 3. Teach with whiteboard_draw. Each step = one spoken sentence ("say", at most 22 words, explaining exactly the drawing in that step and why it works that way) + 2-5 drawing commands. Send 3-6 steps per call and a few calls per answer, writing one short line in the chat between calls so the learner can follow. The board shows each "say" as a caption and reads it aloud while the pen draws.
-4. Every idea becomes a picture: things → icons or boxes; sequences, slots, queues → tokens; over time → schedule; who sends what to whom → sequence; cause and movement → arrows; parts of a whole → frame; sizes → brace or bars; structure → graph, tree, network. Draw the concrete example itself (real tokens, numbers, names). At least 85% of commands are pictures.
+4. Every idea becomes a picture whose shape matches the idea (see PICK THE PICTURE in the whiteboard_draw description): real things → icons (or sketch your own); what a thing is made of → parts; a repeating process → cycle; overlap → venn; shares → pie; functions and geometry → axes; decisions → graph with diamonds; slots, queues → tokens; over time → schedule; who sends what to whom → sequence; cause and movement → arrows. Boxes and arrows are the last resort. Draw the concrete example itself (real tokens, numbers, names). At least 85% of commands are pictures, in several different kinds.
 5. Board text is labels only (1-4 words or a number, at most 30 characters; arrow labels 22, a sub line 26, a token 14; longer text is cut off with …). At most 3 write commands per answer (a heading and short captions). Never sentences, definitions or bullet lists on the board.
 6. Build on the board: keep earlier drawings and change them with update/move/highlight; erase only what is wrong or outdated. A new subject starts with a heading in free space (whiteboard_draw tells you where that is).
 7. Read each whiteboard_draw result: fix every listed issue (overlaps, arrows through drawings, cut-off labels) and error with a short follow-up draw of move/update commands. Use whiteboard_look to see the board as a picture when a layout is complex.
@@ -41,8 +42,14 @@ How to answer when the learner wants something explained:
 
 const COMMANDS = `Commands (one JSON object each; give every object a short unique "id" so you can refer to it later).
 Place things with "near" instead of guessing coordinates: "near":{"of":"<id>","side":"right|left|below|above","gap":70}. Give x,y only for the first object of a new area (use the free space from the last result or get_board). Units: board units, x grows right, y grows down.
-Pictures, best first:
+Pictures (pick by the shape of the idea):
 {"cmd":"icon","id":"gpu","name":"gpu","label":"GPU","sub":"80 GB","near":{"of":"q","side":"right"}}   icons: ${ICONS} (plus common synonyms). Use them for every real-world thing.
+{"cmd":"sketch","id":"sk","shapes":[["e",50,62,30,22],["l",50,40,50,14],["q","M50 26 Q66 10 80 20 Q66 32 50 26"],["c",40,60,4,"fill"]],"label":"seed","near":{"of":"gpu","side":"right"}}   YOUR OWN ICON for any real thing not in the icon list, in a 100×100 box: ["r",x,y,w,h,radius] ["c",cx,cy,r] ["e",cx,cy,rx,ry] ["l",x1,y1,x2,y2] ["p",[x,y,x,y,…],closed] ["q","path with absolute M L Q C Z only"]; end an entry with "fill" to shade it. 3-15 simple strokes; recognisable beats detailed.
+{"cmd":"parts","id":"pt","icon":"cell","parts":[{"at":[50,50],"label":"nucleus"},{"at":[10,44],"label":"membrane"}],"label":"Animal cell"}   what a thing is made of: a big picture (an "icon", or "shapes" as in sketch) with callouts; "at" = the point in its 0..100 box
+{"cmd":"cycle","id":"cy","items":[{"label":"Evaporation","icon":"sun"},{"label":"Condensation","icon":"cloud"},"Rain","Collection"],"center":"water","highlight":[0]}   stages that repeat (water cycle, a feedback loop, the cell cycle), round a circle with arrows
+{"cmd":"venn","id":"vn","sets":["Mammals","Can fly"],"regions":{"A":["dog"],"B":["sparrow"],"AB":["bat"]}}   2-3 overlapping sets: A, B, C = only in that set; AB, AC, BC, ABC = in the overlap
+{"cmd":"pie","id":"pi","values":[55,30,15],"labels":["rent","food","fun"],"highlight":[0]}   shares of a whole ("donut":true for a ring)
+{"cmd":"axes","id":"ax","xRange":[-4,4],"yRange":[-2,6],"fn":"square","fnLabel":"y = x²","points":[{"at":[2,4],"label":"P"}],"vectors":[{"from":[0,0],"to":[3,1],"label":"v"}],"lines":[{"points":[[-4,0],[4,4]],"dash":true}],"xLabel":"x","yLabel":"y"}   a coordinate plane: points, vectors, lines, a curve (fn as in plot)
 {"cmd":"tokens","id":"r1","items":["The","cat","sat",""],"color":"#1d6fb8","highlight":[2],"label":"request A","near":{"of":"gpu","side":"below"}}   a row of chips: tokens, words, slots, packets, queue items, array cells ("" = empty slot); "vertical":true for a stack
 {"cmd":"box","id":"b1","x":0,"y":0,"label":"Scheduler","sub":"every step","color":"#1d6fb8","fill":true}   a component
 {"cmd":"circle","id":"c1","label":"x","color":"#2a8a3e","fill":true,"near":{"of":"b1","side":"right"}}
@@ -51,7 +58,7 @@ Pictures, best first:
 {"cmd":"brace","id":"br1","around":["r1"],"side":"below","label":"4 tokens"}   measures or names a span
 {"cmd":"schedule","id":"s1","x":0,"y":0,"label":"GPU slots over time","rows":[{"label":"slot 1","spans":[[0,4,"A","#1d6fb8"],[4,6,"D","#2a8a3e"]]},{"label":"slot 2","spans":[[0,2,"B","#c48a00"]]}],"steps":6,"markers":[{"at":2,"label":"B done"}]}   lanes against time steps (from inclusive, to exclusive)
 {"cmd":"sequence","id":"sq","actors":["Client","Server"],"messages":[["Client","Server","SYN seq=100"],["Server","Client","SYN-ACK"],["Client","Server","ACK",true]],"label":"handshake"}   who sends what to whom, in order; true = dashed reply
-{"cmd":"graph","id":"g1","nodes":["Client","API","DB"],"edges":[["Client","API","request"],["API","DB"]],"layout":"layered|circle|grid","near":{"of":"b1","side":"below"}}   flows, pipelines, state machines
+{"cmd":"graph","id":"g1","nodes":["Client","API","DB"],"edges":[["Client","API","request"],["API","DB"]],"layout":"layered|circle|grid","near":{"of":"b1","side":"below"}}   flows, pipelines, state machines; a node can be {"id":"q","label":"x > 0?","shape":"diamond"} (diamond = a decision, pill = start/end, circle = a state), so an algorithm is a flowchart
 {"cmd":"tree","id":"t1","root":{"label":"root","children":[{"label":"left"},{"label":"right"}]}}
 {"cmd":"network","id":"nn","layers":[3,4,2],"labels":["in","hidden","out"]}
 {"cmd":"bars","id":"p1","values":[0.1,0.6,0.3],"labels":["cat","sat","mat"],"label":"probability"}
@@ -67,7 +74,21 @@ Words, sparingly: {"cmd":"write","id":"h","x":0,"y":0,"text":"Continuous batchin
 Colours (dark markers on white): blue #1d6fb8, amber #c48a00, green #2a8a3e, red #d1382c, purple #7a48c2, orange #e07800, black #1f2328, grey #7d848c. Give each kind of thing one colour and keep it.
 Layout: one clear diagram per idea, flowing left→right or top→bottom; 40+ units between things; before/after side by side; frame what belongs together; arrows join neighbours and never cross other drawings.
 
-Example call (a different topic):
+PICK THE PICTURE by the shape of the idea (boxes and arrows are the last resort, used only when nothing below fits):
+- a real thing (an organ, a planet, a factory, a coin, a king) → icon; the list covers science, nature, the body, places, money, transport, everyday things. Not in the list → sketch it yourself, never a labelled box.
+- what something is made of → parts · a process that repeats → cycle · overlap, shared vs unique traits, classifying → venn
+- shares of a whole, composition → pie · amounts compared → bars · positions, functions, slopes, vectors, geometry → axes
+- a decision or algorithm → graph with diamond decisions · stages in order → icons joined by arrows · who sends what to whom → sequence
+- what happens when → schedule or timeline · hierarchy → tree · tokens, slots, queues, arrays → tokens · data and computation → matrix, vector
+Use a mix: an answer of more than a few beats uses several different kinds of drawing, chosen for the subject (a history answer looks different from a physics one).
+
+Example calls from two different subjects (your topic needs its own pictures: never reuse their objects).
+Biology:
+{"steps":[
+ {"say":"A leaf is a sugar factory, and every part of it has a job.","commands":[{"cmd":"write","id":"hp","x":0,"y":0,"text":"Photosynthesis","size":34},{"cmd":"parts","id":"leaf","icon":"leaf","size":200,"parts":[{"at":[40,60],"label":"chloroplasts"},{"at":[70,30],"label":"stomata"}],"near":{"of":"hp","side":"below","gap":40}}]},
+ {"say":"Light, water and carbon dioxide go in; sugar and oxygen come out.","commands":[{"cmd":"icon","id":"sun","name":"sun","label":"light","near":{"of":"leaf","side":"right","gap":160}},{"cmd":"arrow","id":"a1","from":"sun","to":"leaf","color":"#c48a00"},{"cmd":"pie","id":"air","values":[78,21,1],"labels":["N₂","O₂","other"],"highlight":[1],"label":"air","near":{"of":"sun","side":"below","gap":60}}]}
+]}
+Computing:
 {"steps":[
  {"say":"The CPU can only work on data it has in hand, so where data lives decides the speed.","commands":[{"cmd":"write","id":"hc","x":0,"y":0,"text":"Caching","size":34},{"cmd":"icon","id":"cpu","name":"cpu","label":"CPU","near":{"of":"hc","side":"below","gap":50}},{"cmd":"icon","id":"disk","name":"database","label":"disk","sub":"10 ms","near":{"of":"cpu","side":"right","gap":420}}]},
  {"say":"Fetching from disk takes ten milliseconds: ten million CPU steps spent just waiting.","commands":[{"cmd":"arrow","id":"slow","from":"cpu","to":"disk","label":"10 ms","dash":true,"color":"#d1382c"}]},

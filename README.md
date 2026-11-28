@@ -30,17 +30,25 @@ The app sizes its limits to the depth the teacher chose (how much it may draw, a
 
 **Draws first, talks little.** Every idea becomes a picture. Spoken lines are one short sentence each, shown in the chat like captions (at most 6 per answer, about 12 words each). Board text is limited to labels of a few words. The app enforces this: it trims long lines and over-wordy board text, and if an answer comes back with fewer than 4 pictures, it asks the model once to draw it.
 
+**Picks the picture that fits the idea.** The teacher is told to choose the kind of drawing by the shape of the idea (a repeating process → `cycle`, what a thing is made of → `parts`, overlap → `venn`, shares → `pie`, functions → `axes`, decisions → a flowchart), with boxes and arrows as the last resort, and gets example lessons from more than one subject. Once the board has a few drawings, BOARD NOW lists which kinds are on it so the next idea isn't drawn the same way again. A `sketch` or `parts` command that can't be drawn as asked is rejected with the reason, and an icon name not in the library is reported to the MCP teacher, so it can fix it.
+
 **Drawing tools.** The model describes the structure and the app lays it out neatly:
 
 | Tool | Used for |
 |---|---|
-| `icon` | about 45 hand-drawn icons: gpu, server, database, person, document, cloud, brain, clock, lock, memory, queue… |
+| `icon` | about 170 hand-drawn icons in three files: computing (`icons.js`: gpu, server, database, brain, lock…), science and nature (`icons-science.js`: atom, cell, dna, virus, flask, sun, leaf, lungs, pendulum, prism, cube…) and the world (`icons-world.js`: car, plane, factory, bank, castle, crown, ballot, gavel, map, calendar…), each with common synonyms |
+| `sketch` | an icon of the teacher's own, drawn from simple strokes in a 100×100 box, for anything not in the library |
+| `parts` | a big picture with labelled callouts: the parts of a cell, a leaf, an engine |
+| `cycle` | stages that repeat round a circle (water cycle, feedback loops), optionally with an icon per stage |
+| `venn` | two or three overlapping sets with the members of each region |
+| `pie` | shares of a whole (or a donut) |
+| `axes` | a coordinate plane with points, vectors, lines and a curve |
 | `tokens` | a row (or stack) of chips: tokens, words, slots, queues, array cells |
 | `sequence` | who sends what to whom, in order: protocols, API calls, requests |
 | `schedule` | lanes against time steps: batching, CPU scheduling, pipelines |
 | `frame` / `brace` | group related things / measure or name a span |
 | `arrow`, `box`, `circle`, `line`, `highlight` | connections, components, pointing at things |
-| `graph`, `tree`, `network` | flowcharts and state machines, hierarchies, neural-network layers |
+| `graph`, `tree`, `network` | flowcharts (nodes can be diamond decisions, pill start/end or circle states) and state machines, hierarchies, neural-network layers |
 | `bars`, `numberline`, `timeline`, `vector`, `matrix`, `plot`, `table` | amounts, positions, history, numbers, functions |
 | `vector` `"orient":"row"`, `matrix` `highlightRows` / `highlightCols` / `highlightCells` | a token's 1×N row lying across (a label that says 1×N does the same), and tinting the row, column or cell a sentence is about, so what is said and what is drawn have the same shape |
 | `math`, `code` | typeset LaTeX (KaTeX), syntax-highlighted code |
