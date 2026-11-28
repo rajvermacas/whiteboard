@@ -285,7 +285,7 @@ async function loadHistory() {
   const id = lesson.session;
   if (learnHist && learnHist.session === id) return;
   const r = await fetch('/api/history?exclude=' + encodeURIComponent(id));
-  if (!r.ok) throw new Error('learning history: http ' + r.status);
+  if (!r.ok) throw new Error(r.status === 404 ? 'the server is older than this page: restart it (npm start)' : 'http ' + r.status);
   learnHist = { session: id, sessions: (await r.json()).sessions };
 }
 function historyPrompt() {
@@ -476,7 +476,12 @@ async function sendQ(q, opts, opened) {
   if (inkIds.length) { try { const reg = inkRegion(inkIds); if (reg) image = await boardImage(reg); } catch (e) { console.warn('sketch image failed', e); } }
   if (!own) { inkSinceAsk.clear(); $('#attach').hidden = true; input.placeholder = 'Ask about…'; }
   const pics = (opts.images || []).map(p => p.url);
-  try { await loadHistory(); } catch (e) { bubble({ role: 'system', text: `⚠ Couldn't load your learning history (${e.message}), so the question was not sent.` }); throw e; }
+  try { await loadHistory(); } catch (e) {
+    dlog('learning history failed:', e.message);
+    bubble({ role: 'system', text: `⚠ Couldn't load your learning history (${e.message}), so the question was not sent.` });
+    if (!input.value.trim()) input.value = q;   // nothing was sent: the question waits in the box
+    return;
+  }
   const messages = withTab(tabId, () => buildMessages(into ? into.note + q : q, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
   const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined };
