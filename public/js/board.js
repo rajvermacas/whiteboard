@@ -280,8 +280,11 @@ const wraps = (o, id) => Array.isArray(o.cmd.around) && o.cmd.around.includes(id
 function dependentsOf(id) { const out = []; for (const [k, o] of objs) if (o.cmd.from === id || o.cmd.to === id || o.cmd.target === id || o.cmd.on === id || wraps(o, id)) out.push(k); return out; }
 // arrows and highlights go away with their object; frames and braces just re-fit around what is left
 function hardDependentsOf(id) { return dependentsOf(id).filter(k => !['frame', 'brace'].includes(objs.get(k).cmd.cmd)); }
+// frames and braces last: they fit round the others (a brace stands outside a highlight on the same drawing)
 function rebuildDependents(id, seen = new Set()) {
-  for (const k of dependentsOf(id)) { if (seen.has(k)) continue; seen.add(k); rebuild(k); rebuildDependents(k, seen); }
+  const late = k => ['frame', 'brace'].includes(objs.get(k).cmd.cmd);
+  const deps = dependentsOf(id); deps.sort((a, b) => late(a) - late(b));
+  for (const k of deps) { if (seen.has(k) || !objs.has(k)) continue; seen.add(k); rebuild(k); rebuildDependents(k, seen); }
 }
 function rebuild(id) {
   const o = objs.get(id); if (!o) return;
@@ -298,29 +301,67 @@ function freeArrowBlocked(c) {
   const hit = arrowHits(c); if (!hit.length) return null;
   return `arrow ${c.id} was not drawn: it would land on ${hit.slice(0, 3).map(h => `${h} (${nameOf(h)})`).join(', ')} (from/to [x,y] are board units). Join drawings by id, or draw arrows inside your own picture as "a" entries of a sketch/parts`;
 }
+// What a new or moved drawing must keep clear of: other drawings and braces (30 apart), any writing (10), arrow lines
+// (18: room for a highlight round either later) and highlights (8). skip: the drawing itself and what hangs on it.
+// Returns [box to get past, gap to leave] or null; for an arrow the box is only the stretch of its line that is near.
+function placeHit(bb, skip) {
+  for (const [k, o] of objs) if (!skip.has(k) && (BOXLIKE.has(o.cmd.cmd) || o.cmd.cmd === 'brace') && overlaps(bb, bbOf(o))) return [bbOf(o), 34];
+  for (const [k, b] of textBoxes(null)) if (!skip.has(k) && overlaps(bb, b, 10)) return [b, 34];
+  for (const [k, o] of objs) if (!skip.has(k) && o.cmd.cmd === 'highlight' && overlaps(bb, bbOf(o), 8)) return [bbOf(o), 16];
+  const near = ([x, y]) => x > bb.x - 18 && x < bb.x + bb.width + 18 && y > bb.y - 18 && y < bb.y + bb.height + 18;   // room for a highlight round it later
+  for (const [k, o] of objs) if (!skip.has(k) && o.cmd.cmd === 'arrow' && overlaps(bb, bbOf(o), 18)) {
+    const geo = arrowGeometry(o.cmd); if (!geo) continue;
+    const pts = Array.from({ length: 61 }, (_, i) => bezierAt(geo, i / 60)).filter(near); if (!pts.length) continue;
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+    return [{ x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y }, 22];
+  }
+  return null;
+}
+// also: a drawing it was asked to stand beside ("near"), which it may come closer to than the usual gap
+const skipOf = (id, also = []) => new Set([id, ...dependentsOf(id), ...also]);
+// shift right or down (whichever is shorter) until it is clear of everything (placeHit)
+function shiftClear(get, shift, id, also) {
+  for (let i = 0; i < 25; i++) {
+    const bb = get(), h = placeHit(bb, skipOf(id, also)); if (!h) return;
+    const [hit, gap] = h, dx = hit.x + hit.width + gap - bb.x, dy = hit.y + hit.height + gap - bb.y;
+    if (Math.max(dx, dy) < 0.5) return;   // no way forward (never expected: each shift passes what it hit)
+    if (dx <= dy && dx > 0) shift(dx, 0); else shift(0, Math.max(dy, 0.5));
+  }
+}
 async function drawObject(c, run, animate) {
   if (!builders[c.cmd]) return;
   // checked before an object with the same id is replaced, so a refused re-send leaves the old one on the board
   if (!c._placed && isFreeArrow(c)) { const why = freeArrowBlocked(c); if (why) { c.failed = why; dlog(why); return; } }
-  if (objs.has(c.id)) removeNow(c.id, false);
+  const was = objs.get(c.id), wasHl = was && was.cmd.cmd === 'highlight' ? was.cmd.target : null;
+  if (was) removeNow(c.id, false);
   else if (objs.size >= MAX_OBJECTS) return;
+  let beside = [];
   if (BOXLIKE.has(c.cmd) && c.near) {
     const tgt = objs.get(c.near.of), n = c.near; delete c.near;
+    if (tgt) beside = [n.of];
     if (tgt) {
       c.x = 0; c.y = 0;
       const probe = buildGroup(c);
       if (probe) {
         const b0 = measure(probe.g); probe.g.remove();
-        const tb = bbOf(tgt), al = n.align || (n.side === 'right' || n.side === 'left' ? 'center' : 'start');
-        let X, Y;
-        if (n.side === 'right' || n.side === 'left') {
-          X = n.side === 'right' ? tb.x + tb.width + n.gap : tb.x - n.gap - b0.width;
-          Y = al === 'start' ? tb.y : al === 'end' ? tb.y + tb.height - b0.height : tb.y + (tb.height - b0.height) / 2;
-        } else {
-          Y = n.side === 'below' ? tb.y + tb.height + n.gap : tb.y - n.gap - b0.height;
-          X = al === 'center' ? tb.x + (tb.width - b0.width) / 2 : al === 'end' ? tb.x + tb.width - b0.width : tb.x;
-        }
-        c.x = X - b0.x; c.y = Y - b0.y;
+        const tb = bbOf(tgt);
+        const spot = side => {
+          const al = n.align || (side === 'right' || side === 'left' ? 'center' : 'start');
+          let X, Y;
+          if (side === 'right' || side === 'left') {
+            X = side === 'right' ? tb.x + tb.width + n.gap : tb.x - n.gap - b0.width;
+            Y = al === 'start' ? tb.y : al === 'end' ? tb.y + tb.height - b0.height : tb.y + (tb.height - b0.height) / 2;
+          } else {
+            Y = side === 'below' ? tb.y + tb.height + n.gap : tb.y - n.gap - b0.height;
+            X = al === 'center' ? tb.x + (tb.width - b0.width) / 2 : al === 'end' ? tb.x + tb.width - b0.width : tb.x;
+          }
+          return { x: X, y: Y, width: b0.width, height: b0.height };
+        };
+        // the side asked for; when something is already there, the first clear other side, so it stays beside its
+        // drawing (else the side asked for, and it is shifted clear below)
+        const sides = [n.side, ...['below', 'right', 'above', 'left'].filter(s => s !== n.side)];
+        const at = sides.map(spot).find(b => !placeHit(b, skipOf(c.id, beside))) || spot(n.side);
+        c.x = at.x - b0.x; c.y = at.y - b0.y;
       } else { c.x = null; c.y = null; }
     } else { c.x = null; c.y = null; }
   }
@@ -331,24 +372,34 @@ async function drawObject(c, run, animate) {
   if (c.cmd === 'arrow') { if (!isFreeArrow(c)) routeArrow(c); c._placed = true; }
   let built = buildGroup(c); if (!built) return;
   if (BOXLIKE.has(c.cmd) && !c._placed) {
-    // shift right or down (whichever is shorter) until it no longer overlaps anything
-    for (let i = 0; i < 25; i++) {
-      const bb = measure(built.g); let hit = null;
-      for (const o of objs.values()) if ((BOXLIKE.has(o.cmd.cmd) || o.cmd.cmd === 'brace') && overlaps(bb, bbOf(o))) { hit = bbOf(o); break; }
-      // nor on an arrow's label
-      if (!hit) for (const [, b] of textBoxes(c.id)) if (overlaps(bb, b, 10)) { hit = b; break; }
-      if (!hit) break;
-      const dx = hit.x + hit.width + 34 - bb.x, dy = hit.y + hit.height + 34 - bb.y;
-      if (dx <= dy) c.x += dx; else c.y += dy;
-      built.g.remove(); built = buildGroup(c);
-    }
+    // shift right or down (whichever is shorter) until it is clear of drawings, writing, arrows and highlights
+    shiftClear(() => measure(built.g), (dx, dy) => { c.x += dx; c.y += dy; built.g.remove(); built = buildGroup(c); }, c.id, beside);
     c._placed = true;
   }
   const o = { cmd: c, g: built.g, bb: measure(built.g), off: [0, 0] };
   objs.set(c.id, o);
+  if (wasHl) refitBraces(wasHl);
+  markDrawn(c);
   updateEmpty();
   if (animate) { built.g.style.opacity = 0; await ensureVisible(bbOf(o), run); built.g.style.opacity = ''; await animateParts(built.parts, run); }
   saveSoon();
+}
+// braces on a drawing stand outside its highlights (shapes.js brace): fit them again when a highlight comes or goes
+function refitBraces(target) {
+  for (const [k, o] of objs) if (o.cmd.cmd === 'brace' && (o.cmd.around || []).includes(target)) rebuild(k);
+}
+// a highlight or brace just drawn or changed: braces on its drawing refit, and arrows between drawings that now run
+// into it (or into a brace that moved) are routed again. Free arrows stay where they were put.
+function markDrawn(c) {
+  if (!MARKS.has(c.cmd)) return;
+  if (c.cmd === 'highlight') refitBraces(c.target);
+  const marks = new Set([c.id]);
+  if (c.cmd === 'highlight') for (const [k, o] of objs) if (o.cmd.cmd === 'brace' && (o.cmd.around || []).includes(c.target)) marks.add(k);
+  const boxes = [...marks].filter(k => objs.has(k)).map(k => bbOf(objs.get(k)));
+  for (const [k, o] of objs) if (o.cmd.cmd === 'arrow' && !isFreeArrow(o.cmd) && boxes.some(b => overlaps(b, bbOf(o), 10)) && arrowHits(o.cmd).some(h => marks.has(h))) {
+    const was = o.cmd.curve, wasLoop = o.cmd.loop; routeArrow(o.cmd);
+    if (o.cmd.curve !== was || o.cmd.loop !== wasLoop) { rebuild(k); rebuildDependents(k); }
+  }
 }
 function removeNow(id, withDeps = true) {
   const o = objs.get(id); if (!o) return;
@@ -375,8 +426,10 @@ async function eraseIds(ids, run, animate, now = clock) {
     hideIcon(eraser);
   }
   const refit = new Set(); for (const id of all) for (const k of dependentsOf(id)) if (!all.has(k)) refit.add(k);
+  const targets = [...all].map(id => objs.get(id).cmd).filter(c => c.cmd === 'highlight' && !all.has(c.target)).map(c => c.target);
   for (const id of all) removeNow(id, false);
   for (const k of refit) if (objs.has(k)) rebuild(k);
+  for (const t of targets) refitBraces(t);
   updateEmpty(); drawSelection(); updateSelectionUI(); saveSoon();
 }
 // keepInk: the model's clear wipes the teacher's drawings only. Only what was on the board when it started goes, so a stroke drawn meanwhile stays.
@@ -423,14 +476,8 @@ async function moveCmd(c, run, animate) {
     await tween(650 / speed(), t => { setOffset(c.id, dx * t, dy * t); rebuildDependents(c.id); drawSelection(); }, run, easeInOut);
   }
   commitMove(c.id, dx, dy);
-  // moved onto another drawing: shift on (right or down, whichever is shorter) until it is clear, as a new one does
-  if (BOXLIKE.has(o.cmd.cmd)) for (let i = 0; i < 25; i++) {
-    const bb = bbOf(o); let hit = null;
-    for (const [k, p] of objs) if (k !== c.id && (BOXLIKE.has(p.cmd.cmd) || p.cmd.cmd === 'brace') && overlaps(bb, bbOf(p))) { hit = bbOf(p); break; }
-    if (!hit) break;
-    const ex = hit.x + hit.width + 34 - bb.x, ey = hit.y + hit.height + 34 - bb.y;
-    commitMove(c.id, ex <= ey ? ex : 0, ex <= ey ? 0 : ey);
-  }
+  // moved onto something: shift on (right or down, whichever is shorter) until it is clear, as a new one does
+  if (BOXLIKE.has(o.cmd.cmd)) shiftClear(() => bbOf(o), (dx, dy) => commitMove(c.id, dx, dy), c.id);
   // its arrows may now run through something else: bend them round it
   for (const k of dependentsOf(c.id)) { const d = objs.get(k); if (d && d.cmd.cmd === 'arrow') { const was = d.cmd.curve; routeArrow(d.cmd); if (d.cmd.curve !== was) rebuild(k); } }
   drawSelection(); saveSoon();
@@ -447,8 +494,11 @@ async function updateCmd(c, run, animate) {
   if (animate && !instantMode() && run.gen === gen) { await ensureVisible(bbOf(o), run); await tween(220 / speed(), t => { o.g.style.opacity = 1 - t; }, run); }
   const built = buildGroup(merged); if (!built) return;
   layerObj.insertBefore(built.g, o.g); o.g.remove();
+  const oldTarget = o.cmd.cmd === 'highlight' ? o.cmd.target : null;
   o.cmd = merged; o.g = built.g; o.off = [0, 0]; o.bb = measure(built.g);
   rebuildDependents(c.id);
+  if (oldTarget && oldTarget !== merged.target) refitBraces(oldTarget);
+  markDrawn(merged);
   if (animate) await animateParts(built.parts, run);
   drawSelection(); saveSoon();
 }

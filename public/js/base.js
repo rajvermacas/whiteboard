@@ -30,6 +30,8 @@ const ARROW_CURVE_MAX = 3, MAX_OBJECTS = 600, MAX_SAY_WORDS = 26;
 const PALETTE = { blue: '#1d6fb8', amber: '#c48a00', yellow: '#c48a00', green: '#2a8a3e', red: '#d1382c', purple: '#7a48c2', orange: '#e07800', black: '#1f2328', grey: '#7d848c', gray: '#7d848c' };
 // kinds drawn by shapes2.js: a drawing of the teacher's own, set overlaps, cycles, a labelled picture, shares, a coordinate plane
 const MORE_KINDS = ['sketch', 'venn', 'cycle', 'parts', 'pie', 'axes', 'solid', 'axes3d'];
+// marks drawn on other drawings; they take room too (arrows and new drawings keep off them)
+const MARKS = new Set(['highlight', 'brace']);
 const GRAPH_SHAPES = ['box', 'diamond', 'pill', 'circle'];
 const BOXLIKE = new Set(['write', 'box', 'circle', 'vector', 'matrix', 'bars', 'plot', 'math', 'code', 'network', 'tree', 'graph', 'numberline', 'timeline', 'table', 'icon', 'tokens', 'schedule', 'sequence', ...MORE_KINDS]);
 // what counts as drawing (vs. writing) when judging an answer

@@ -445,15 +445,31 @@ const builders = {
   },
   brace(c, g, parts, r) {
     const b = unionBox(c.around); if (!b) return false;
+    // a highlight (box, ring, underline) on what it spans: the brace stands outside it, not across it
+    const o = unionBox([...objs.values()].filter(h => h.cmd.cmd === 'highlight' && c.around.includes(h.cmd.target)).map(h => h.cmd.id).concat(c.around));
     const d = 14, horiz = c.side === 'below' || c.side === 'above', sign = c.side === 'below' || c.side === 'right' ? 1 : -1;
     const a0 = horiz ? b.x : b.y, a1 = horiz ? b.x + b.width : b.y + b.height, mid = (a0 + a1) / 2;
-    const base = c.side === 'below' ? b.y + b.height + 10 : c.side === 'above' ? b.y - 10 : c.side === 'right' ? b.x + b.width + 10 : b.x - 10;
+    const base = c.side === 'below' ? o.y + o.height + 10 : c.side === 'above' ? o.y - 10 : c.side === 'right' ? o.x + o.width + 10 : o.x - 10;
     const P = (along, off) => horiz ? `${f1(along)} ${f1(base + sign * off)}` : `${f1(base + sign * off)} ${f1(along)}`;
     const path = `M${P(a0, 0)} Q${P(a0, d)} ${P(a0 + d, d)} L${P(mid - d, d)} Q${P(mid, d)} ${P(mid, 2 * d)} Q${P(mid, d)} ${P(mid + d, d)} L${P(a1 - d, d)} Q${P(a1, d)} ${P(a1, 0)}`;
     addStroke(g, parts, path, c.color, { width: 2.4 });
     if (c.label) {
-      if (horiz) addText(g, parts, mid, c.side === 'below' ? base + 2 * d + 24 : base - 2 * d - 10, c.label, { size: 21, color: c.color, anchor: 'middle', weight: 700 });
-      else addText(g, parts, c.side === 'right' ? base + 2 * d + 10 : base - 2 * d - 10, mid + 7, c.label, { size: 21, color: c.color, anchor: c.side === 'right' ? 'start' : 'end', weight: 700 });
+      // at the brace's tip; when other writing, a drawing, a highlight or an arrow's line is there, a step or two along
+      // the brace, or a line out
+      const lw = measureW(g, c.label, 21) + 4, anchor = horiz ? 'middle' : c.side === 'right' ? 'start' : 'end';
+      const out = row => sign * row * (horiz ? 26 : 20);   // a line further out from the brace
+      const at = (s, row = 0) => horiz ? [mid + s, (c.side === 'below' ? base + 2 * d + 24 : base - 2 * d - 10) + out(row)] : [(c.side === 'right' ? base + 2 * d + 10 : base - 2 * d - 10) + out(row), mid + 7 + s];
+      const boxAt = ([x, y]) => ({ x: anchor === 'middle' ? x - lw / 2 : anchor === 'end' ? x - lw : x, y: y - 19, width: lw, height: 25 });
+      const texts = textBoxes(c.id).filter(([k]) => !c.around.includes(k)).map(t => t[1]);
+      const pts = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && !c.around.includes(o.cmd.id)).map(o => arrowGeometry(o.cmd)).filter(Boolean)
+        .flatMap(geo => Array.from({ length: 41 }, (_, i) => bezierAt(geo, i / 40)));
+      const solid = [...objs.values()].filter(o => o.cmd.id !== c.id && !c.around.includes(o.cmd.id) && (BOXLIKE.has(o.cmd.cmd) || (o.cmd.cmd === 'highlight' && !c.around.includes(o.cmd.target)))).map(o => bbOf(o));
+      const clear = b => !texts.some(t => overlaps(b, t, 2)) && !solid.some(t => overlaps(b, t, 2)) && !pts.some(([x, y]) => x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height);
+      const step = horiz ? Math.max(30, lw / 2) : 28;
+      // then the same a line further out (twice at most); nothing clear: at the tip
+      const tries = [0, 1, 2].flatMap(row => [0, step, -step, 2 * step, -2 * step].map(k => [k, row]));
+      const [x, y] = at(...(tries.find(t => clear(boxAt(at(...t)))) || [0, 0]));
+      addText(g, parts, x, y, c.label, { size: 21, color: c.color, anchor, weight: 700 });
     }
   },
   sequence(c, g, parts, r) {
@@ -526,9 +542,15 @@ const builders = {
     const b = bbOf(t), p = 10;
     if (c.style === 'underline') addStroke(g, parts, roughSeg(b.x - 4, b.y + b.height + 8, b.x + b.width + 4, b.y + b.height + 6, r, 2), c.color, { width: 4 });
     else if (c.style === 'box') addStroke(g, parts, roughRect(b.x - p, b.y - p, b.width + 2 * p, b.height + 2 * p, r), c.color, { width: 3.5 });
-    // a ring round something small; round a big drawing a ring would reach far over its neighbours, so a rounded frame
-    else if (Math.min(b.width, b.height) > 160) addStroke(g, parts, rrPath(b.x - 14, b.y - 14, b.width + 28, b.height + 28, 34), c.color, { width: 3.5 });
-    else addStroke(g, parts, roughEllipse(b.x + b.width / 2, b.y + b.height / 2, b.width / 2 + p + clamp(b.width * 0.21, 12, 32), b.height / 2 + p + clamp(b.height * 0.21, 8, 32), r, 1.12), c.color, { width: 3.5 });
+    else {
+      // a ring round something small; a rounded frame round a big drawing (a ring would reach far over its neighbours),
+      // or when the ring would run over other writing
+      const rx = b.width / 2 + p + clamp(b.width * 0.21, 12, 32), ry = b.height / 2 + p + clamp(b.height * 0.21, 8, 32), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+      const onRing = tb => { for (let i = 0; i < 120; i++) { const a = i / 120 * 2 * Math.PI, x = cx + rx * Math.cos(a), y = cy + ry * Math.sin(a); if (x > tb.x - 4 && x < tb.x + tb.width + 4 && y > tb.y - 4 && y < tb.y + tb.height + 4) return true; } return false; };   // the drawn ring wobbles a little
+      const crowded = textBoxes(c.id).some(([k, tb]) => k !== c.target && onRing(tb));
+      if (Math.min(b.width, b.height) > 160 || crowded) addStroke(g, parts, rrPath(b.x - 14, b.y - 14, b.width + 28, b.height + 28, Math.min(34, b.height / 2 + 14)), c.color, { width: 3.5 });
+      else addStroke(g, parts, roughEllipse(cx, cy, rx, ry, r, 1.12), c.color, { width: 3.5 });
+    }
   },
 };
 
@@ -607,19 +629,25 @@ function textBoxes(skipId) {
   }
   return out;
 }
-// what an arrow is routed round: the drawings, all writing (its ends' labels too) and the other arrows joining the same ends
+// what an arrow is routed round: the drawings, highlights and braces, all writing (its ends' labels too) and the other
+// arrows joining the same ends
 function arrowEnv(c) {
   const m = 8, ends = new Set([String(c.from), String(c.to)]);
-  // a free end inside a drawing points into it: that drawing (and its writing) counts as an end
-  for (const e of [c.from, c.to]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) ends.add(o.cmd.id); }
+  // a free end inside a drawing points into it: the arrow may cross that drawing's outline, but not its writing, except
+  // right at that end (an arrow pointing at one word of a formula). into: id → 'from', 'to' or 'both'
+  const into = new Map();
+  for (const [e, side] of [[c.from, 'from'], [c.to, 'to']]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) into.set(o.cmd.id, into.has(o.cmd.id) && into.get(o.cmd.id) !== side ? 'both' : side); }
+  const atEnd = id => ends.has(id) || into.has(id);
+  // a highlight or brace on an end belongs to that end (an arrow into a boxed formula crosses its box)
+  const endish = o => atEnd(o.cmd.id) || (o.cmd.cmd === 'highlight' && atEnd(String(o.cmd.target))) || (o.cmd.cmd === 'brace' && (o.cmd.around || []).some(atEnd));
   const pad = b => ({ x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m });
-  const solid = [...objs.values()].filter(o => BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), ends.has(o.cmd.id)]);
+  const solid = [...objs.values()].filter(o => (BOXLIKE.has(o.cmd.cmd) || MARKS.has(o.cmd.cmd)) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), endish(o)]);
   const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !Array.isArray(o.cmd.from) && !Array.isArray(o.cmd.to)
     && ends.has(String(o.cmd.from)) && ends.has(String(o.cmd.to))).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
   // the lines of all other arrows, so a label is never written across one
   const lines = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1])
     .map(([id, g2]) => { const n = Math.ceil(clamp(Math.hypot(g2[2][0] - g2[0][0], g2[2][1] - g2[0][1]) / 8, 20, 200)); return [id, Array.from({ length: n - 1 }, (_, k) => bezierAt(g2, (k + 1) / n))]; });
-  return { solid, twins, lines, texts: textBoxes(c.id).map(([id, b]) => [id, b, ends.has(id)]) };
+  return { solid, twins, lines, texts: textBoxes(c.id).map(([id, b]) => [id, b, ends.has(id), into.get(id)]) };
 }
 // what an arrow drawn with curve `curve` (or, for a loop, on side `loop`) would run into: drawings its path crosses
 // (other than its two ends), writing under its path, and anything at all under its label (its ends' labels and other
@@ -629,9 +657,12 @@ function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow
   const geo = arrowGeometry({ ...c, curve, loop, loopRow }); if (!geo) return [];
   const hit = new Set(), inside = ([x, y], b) => x > b.x && x < b.x + b.width && y > b.y && y < b.y + b.height;
   for (let k = 2; k <= 18; k++) {
-    const pt = bezierAt(geo, k / 20);
+    const t = k / 20, pt = bezierAt(geo, t);
     for (const [id, b, end] of env.solid) if (!end && inside(pt, b)) hit.add(id);
-    for (const [id, b, end] of env.texts) if (!end && inside(pt, b)) hit.add(id);
+    // writing of a drawing a free end points into is passed only in the fifth of the way next to that end (both ends
+    // inside one drawing: next to either; it still may not cross the drawing's writing between them)
+    const nearEnd = into => ((into === 'from' || into === 'both') && t <= 0.2) || ((into === 'to' || into === 'both') && t >= 0.8);
+    for (const [id, b, end, into] of env.texts) if (!end && !nearEnd(into) && inside(pt, b)) hit.add(id);
   }
   const lb = c.label && arrowLabelBox(c.label, geo);
   if (lb) {
@@ -646,16 +677,21 @@ function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow
 // An arrow whose path or label would run into something is bent just enough to go round it (the gentlest curve that
 // is clear, on either side), and a loop goes out of the first clear side, so it is drawn right the first time. What it
 // gets is kept in the command. Routing may bend further (up to ±3) than the model is asked to (±1). When nothing is
-// clear it is left as asked, and the draw result reports it (layoutIssues).
+// clear it takes the gentle bend that runs into the fewest things, and the draw result reports what is left (layoutIssues).
 function routeArrow(c) {
   const env = arrowEnv(c);
   if (!arrowHits(c, c.curve, c.loop, env).length) return;
   // a loop: the first clear side; when every side is taken, share one with its label on the next line
   if (isLoopArrow(c)) { for (const row of [0, 1, 2, 3]) for (const side of LOOP_SIDES) if (!arrowHits(c, c.curve, side, env, row).length) { c.loop = side; c.loopRow = row; return; } return; }
+  // none clear: the gentle bend (up to ±1.5 more) that runs into the fewest things, the one asked for on a tie; a wide
+  // swing across the board is taken only when it is clear
+  let best = c.curve, fewest = arrowHits(c, c.curve, c.loop, env).length;
   for (const k of [0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]) for (const s of [1, -1]) {
-    const curve = clamp(num(c.curve, 0) + s * k, -ARROW_CURVE_MAX, ARROW_CURVE_MAX);
-    if (!arrowHits(c, curve, c.loop, env).length) { c.curve = curve; return; }
+    const curve = clamp(num(c.curve, 0) + s * k, -ARROW_CURVE_MAX, ARROW_CURVE_MAX), n = arrowHits(c, curve, c.loop, env).length;
+    if (!n) { c.curve = curve; return; }
+    if (n < fewest && k <= 1.5) { fewest = n; best = curve; }
   }
+  c.curve = best;
 }
 
 function buildGroup(c) {
