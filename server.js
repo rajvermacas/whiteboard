@@ -302,7 +302,11 @@ maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
 // untrusted context. WEB_SEARCH=off turns it off; Tavily is used when TAVILY_API_KEY is set, DuckDuckGo otherwise.
 const searchOn = () => links.enabled() && !/^(0|off|false|no)$/i.test(process.env.WEB_SEARCH || '');
 // the learner's own words (without the BOARD NOW state the app puts in front of them)
-const lastUserText = msgs => { for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return textOf(msgs[i].content).replace(/^BOARD NOW[\s\S]*?END OF BOARD NOW\s*/, ''); return ''; };
+// the learner's own words: the blocks the app puts in front of them (LEARNING HISTORY, BOARD NOW, in any order) are
+// not theirs, so a link or a word in them never decides a web search or a link to read
+const APP_BLOCK = /^\s*(?:LEARNING HISTORY[\s\S]*?END OF LEARNING HISTORY|BOARD NOW[\s\S]*?END OF BOARD NOW)\s*/;
+function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.replace(APP_BLOCK, ''); } while (t !== was); return t; }
+const lastUserText = msgs => { for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
 const today = () => new Date().toISOString().slice(0, 10);
 const PLANNER = () => `You decide whether to run a web search before a teacher answers a learner. Today is ${today()}. Most questions do not need one: search only when a good answer needs current or latest information that may be newer than your training or may have changed since:
 - the latest, newest, current or recent state of something: news, releases, versions, prices, availability, benchmarks, leaderboards, rankings, who leads or owns what
@@ -405,7 +409,7 @@ const textOf = c => Array.isArray(c) ? c.filter(p => p.type === 'text').map(p =>
 async function addLinkContext(msgs) {
   if (!links.enabled()) return;
   let i = msgs.length - 1; while (i >= 0 && msgs[i].role !== 'user') i--;
-  const own = i < 0 ? '' : textOf(msgs[i].content).replace(/^BOARD NOW[\s\S]*?END OF BOARD NOW\s*/, '');
+  const own = i < 0 ? '' : ownWords(textOf(msgs[i].content));
   if (i < 0 || !links.findURLs(own).length) return;
   let block = '';
   try { block = links.contextBlock(await links.readLinks(own)); } catch (e) { console.warn('link context failed:', e.message); }
