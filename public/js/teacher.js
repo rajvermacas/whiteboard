@@ -684,6 +684,39 @@ async function sendQ(q, opts, opened) {
 }
 
 // One streamed Chat Completions call. Say lines and board commands are queued as each line completes.
+// The JSON schema of a lesson answer (structured output, for the models the server lists): {"lines":[item…]}, each
+// item one line of the JSON Lines format. Commands are held to the board's own command names; their fields stay free
+// (normalize checks them, as for any answer).
+let lessonSchemaCache = null;
+function lessonSchema() {
+  if (lessonSchemaCache) return lessonSchemaCache;
+  const one = (k, v) => ({ type: 'object', required: [k], additionalProperties: false, properties: { [k]: v } });
+  const item = { anyOf: [
+    one('say', { type: 'string' }),
+    { type: 'object', required: ['cmd'], additionalProperties: true, properties: { cmd: { type: 'string', enum: [...TYPES].filter(t => t !== 'ink') } } },
+    one('plan', { type: 'object', additionalProperties: true }),
+    one('tab', { type: 'string' }),
+    one('next', { type: 'array', items: { type: 'string' } }),
+    one('topics', { type: 'array', items: { type: 'object', additionalProperties: true } }),
+  ] };
+  return (lessonSchemaCache = { type: 'object', required: ['lines'], additionalProperties: false, properties: { lines: { type: 'array', items: item } } });
+}
+// Reads {"lines":[{…},{…}, …]} as it streams: each item is handed on as soon as its closing brace arrives
+function itemReader(onItem) {
+  let buf = '', pos = 0, depth = 0, inStr = false, esc = false, start = -1;
+  return chunk => {
+    buf += chunk;
+    for (; pos < buf.length; pos++) {
+      const ch = buf[pos];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === '{' || ch === '[') { depth++; if (depth === 3 && ch === '{') start = pos; }
+      else if (ch === '}' || ch === ']') { if (depth === 3 && ch === '}' && start >= 0) { onItem(buf.slice(start, pos + 1)); start = -1; } depth--; }
+    }
+    if (start < 0 && pos > 4096) { buf = buf.slice(pos); pos = 0; }   // keep only an item still arriving
+    else if (start > 4096) { buf = buf.slice(start); pos -= start; start = 0; }
+  };
+}
 async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false }) {
   let content = '', partial = '', jsonBuf = null, strays = 0, used = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
   let usage = null, firstT = 0;   // the provider's token count (last chunk) and when the reply started arriving
@@ -777,18 +810,21 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
 
   const res = await fetch('/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined }),
+    body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema() }),
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
     throw Object.assign(new Error((j.error && j.error.message) || res.statusText), { code: (j.error && j.error.code) || 'http_' + res.status });
   }
   modelApplied = res.headers.get('X-Model');
+  // structured: the reply is one object {"lines":[…]}; its items are read as they complete, as if each were a line
+  const structured = res.headers.get('X-Structured') === '1';
+  const readItems = structured ? itemReader(t => handleLine(t.replace(/\n/g, ' '))) : null;
   const reader = res.body.getReader(), dec = new TextDecoder();
   let sse = '', bytes = 0;
   const t0 = Date.now();
   try {
-  dlog('stream start', lab(turn), model, effort || 'auto', search ? '· with web search' : '');
+  dlog('stream start', lab(turn), model, effort || 'auto', search ? '· with web search' : '', structured ? '· structured' : '');
   for (;;) {
     // no bytes for 120 s means the model stalled (reasoning models still stream while thinking)
     let stallTimer;
@@ -818,9 +854,13 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
       const rz = delta.reasoning_content || delta.reasoning;
       if (typeof rz === 'string' && rz) { reasoned += rz.length; onReasoning && onReasoning(rz.length); }
       if (typeof delta.content === 'string' && delta.content) {
-        content += delta.content; partial += delta.content; onContent && onContent(delta.content.length);
-        let k;
-        while ((k = partial.indexOf('\n')) >= 0) { handleLine(partial.slice(0, k)); partial = partial.slice(k + 1); }
+        content += delta.content; onContent && onContent(delta.content.length);
+        if (readItems) readItems(delta.content);
+        else {
+          partial += delta.content;
+          let k;
+          while ((k = partial.indexOf('\n')) >= 0) { handleLine(partial.slice(0, k)); partial = partial.slice(k + 1); }
+        }
       }
     }
     if (done) { dlog('stream end', lab(turn), bytes, 'bytes in', ((Date.now() - t0) / 1000).toFixed(1) + 's', 'finish', finish || '-'); if (strays > 3) dlog('dropped', strays, 'plain-text lines in all'); break; }

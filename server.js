@@ -56,6 +56,11 @@ const DEFAULT_MODEL = process.env.DEFAULT_MODEL || 'glm-5.3';
 // the env var that holds the key for a given model id (used in error messages)
 const keyNameFor = id => isOG(id) ? 'OPENGATEWAY_API_KEY' : isOR(id) ? 'OPENROUTER_API_KEY' : 'OPENCODE_API_KEY';
 const USER_AGENT = 'whiteboard-teacher/1.0';
+// Structured output: for these models the lesson stream is held to a JSON schema (the browser sends it), so every
+// line is valid JSON of a known kind. Checked on OpenCode Go: the schema is enforced (a prompt asking for prose still
+// gets {"lines":[...]}) and it streams. Other models keep plain JSON Lines, held only by the prompt.
+const STRUCTURED = new Set((process.env.STRUCTURED_MODELS ?? 'deepseek-v4.1-flash,glm-5.3').split(',').map(x => x.trim()).filter(Boolean));
+const STRUCTURED_NOTE = '\n\nOUTPUT FORMAT: your whole reply is one JSON object {"lines":[ ... ]}. Each item of lines is exactly one of the JSON lines described above ({"plan":…}, {"tab":…}, {"say":…}, {"cmd":…}, {"next":…}), in the same order you would write them. Nothing outside that object.';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 if (typeof fetch !== 'function') {
@@ -228,6 +233,13 @@ async function handleChat(req, res) {
     // OpenRouter and OpenGateway then send a final usage chunk with the exact token count (for tokens/second)
     ...(viaOR || viaOG ? { stream_options: { include_usage: true } } : {}),
   };
+  // the lesson stream asks for its schema; only models known to enforce it get it (X-Structured tells the browser)
+  const structured = !!(body.schema && typeof body.schema === 'object' && STRUCTURED.has(model) && JSON.stringify(body.schema).length < 20000);
+  if (structured) {
+    payload.response_format = { type: 'json_schema', json_schema: { name: 'lesson', strict: false, schema: body.schema } };
+    const sys = payload.messages.find(m => m.role === 'system');
+    if (sys && typeof sys.content === 'string') sys.content += STRUCTURED_NOTE;
+  }
   if (viaOR) {
     if (typeof body.effort === 'string' && body.effort) payload.reasoning = { effort: body.effort };
     if (payload.model === OR_MODEL && OR_PROVIDER.length) payload.provider = { only: OR_PROVIDER, allow_fallbacks: OR_FALLBACKS };
@@ -266,7 +278,7 @@ async function handleChat(req, res) {
     return sendJSON(res, up.status, { error: { code, message: String(msg).slice(0, 500) } });
   }
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Model': prefix ? prefix + payload.model : payload.model });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Model': prefix ? prefix + payload.model : payload.model, ...(structured ? { 'X-Structured': '1' } : {}) });
   try {
     for await (const chunk of up.body) {
       if (!res.write(chunk)) await new Promise(r => res.once('drain', r));
