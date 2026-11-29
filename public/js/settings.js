@@ -313,7 +313,7 @@ $('#topicForm').addEventListener('submit', async e => {
   renderTitle(); renderChat(); saveSoon();
 });
 function renderTitle() {
-  const t = $('#titleText'); t.textContent = lesson ? lesson.topic : ''; $('#titleSep').hidden = !lesson;   // the Boardy wordmark always shows, then the topic
+  const t = $('#titleText'); t.textContent = lesson ? lesson.topic : 'New session';   // after the Boardy wordmark (home)
   if (lesson && lesson.session !== renderTitle.last) { renderTitle.last = lesson.session; dlog('session', lesson.session, JSON.stringify(lesson.topic)); }
   $('#topicBtn').title = lesson ? `${lesson.session}\n(click or press R to rename)` : 'Start a session';
   document.title = lesson ? `${lesson.topic} — Boardy` : 'Boardy';

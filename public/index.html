@@ -15,8 +15,10 @@
 <body>
 <div id="app">
   <header id="toolbar">
+    <button id="homeBtn" class="brandBtn" title="Boardy home: start a lesson or open a recent one"><span class="logo">✎</span><span class="brand">Boardy</span></button>
+    <span class="brandSep" aria-hidden="true">·</span>
     <button id="topicBtn" class="title" title="Change topic">
-      <span class="logo">✎</span><span class="brand">Boardy</span><span id="titleSep" class="brandSep" hidden>·</span><span id="titleText"></span><span class="caret">▾</span>
+      <span id="titleText"></span><span class="caret">▾</span>
     </button>
     <span id="saveState"></span>
     <div class="tools">
@@ -177,6 +179,25 @@
   </div>
 </dialog>
 
+<dialog id="homeDlg" aria-labelledby="homeTitle">
+  <div class="homeWrap">
+    <button id="homeClose" class="homeX" title="Back to the board (Esc)">✕</button>
+    <h1 id="homeTitle"><span class="logo">✎</span> Boardy</h1>
+    <p class="homeTag">Ask about anything, and watch it explained on a whiteboard.</p>
+    <form id="homeStart" class="homeStart">
+      <input id="homeTopic" type="text" maxlength="400" placeholder="What do you want to learn? e.g. How does TCP work?" autocomplete="off">
+      <button type="submit" class="primary">＋ New lesson</button>
+    </form>
+    <div id="homeContinue" class="homeContinue" hidden>
+      <div><div class="hcLabel">Open now</div><div id="homeCurTitle" class="hcTitle"></div></div>
+      <button id="homeContinueBtn" type="button">Continue →</button>
+    </div>
+    <div class="homeHead"><h2>Recent lessons</h2><button id="homeAll" type="button" class="linkBtn">All lessons…</button></div>
+    <ul id="homeRecent" class="homeRecent"></ul>
+    <p class="homeHint">Press <kbd>?</kbd> on the board for keyboard shortcuts · <kbd>Esc</kbd> goes back to the board</p>
+  </div>
+</dialog>
+
 <dialog id="keysDlg" aria-labelledby="keysTitle">
   <div class="keysWrap" tabindex="-1" autofocus>
     <div class="sessHead">
@@ -209,5 +230,6 @@
 <script src="js/order.js"></script>
 <script src="js/inflight.js"></script>
 <script src="js/settings.js"></script>
+<script src="js/home.js"></script>
 </body>
 </html>
