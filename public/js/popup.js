@@ -137,10 +137,10 @@ function askContext(ids) {
   const linked = new Set();
   for (const [id, o] of objs) {
     if (set.has(id)) continue; const c = o.cmd;
-    const touches = (c.cmd === 'arrow' && (set.has(c.from) || set.has(c.to))) || ((c.cmd === 'frame' || c.cmd === 'brace') && c.around.some(x => set.has(x))) || (c.cmd === 'highlight' && set.has(c.target)) || (c.cmd === 'flow' && set.has(c.on));
-    if (touches) { linked.add(id); if (c.cmd === 'arrow') [c.from, c.to].forEach(x => typeof x === 'string' && objs.has(x) && !set.has(x) && linked.add(x)); }
+    const touches = (c.cmd === 'arrow' && (set.has(endId(c.from)) || set.has(endId(c.to)))) || ((c.cmd === 'frame' || c.cmd === 'brace') && c.around.some(x => set.has(x))) || (c.cmd === 'highlight' && set.has(c.target)) || (c.cmd === 'flow' && set.has(c.on));
+    if (touches) { linked.add(id); if (c.cmd === 'arrow') [endId(c.from), endId(c.to)].forEach(x => x && objs.has(x) && !set.has(x) && linked.add(x)); }
   }
-  ids.forEach(id => { const c = objs.get(id).cmd; if (c.cmd === 'arrow') [c.from, c.to].forEach(x => typeof x === 'string' && objs.has(x) && !set.has(x) && linked.add(x)); if (c.around) c.around.forEach(x => objs.has(x) && !set.has(x) && linked.add(x)); if (c.target && objs.has(c.target) && !set.has(c.target)) linked.add(c.target); });
+  ids.forEach(id => { const c = objs.get(id).cmd; if (c.cmd === 'arrow') [endId(c.from), endId(c.to)].forEach(x => x && objs.has(x) && !set.has(x) && linked.add(x)); if (c.around) c.around.forEach(x => objs.has(x) && !set.has(x) && linked.add(x)); if (c.target && objs.has(c.target) && !set.has(c.target)) linked.add(c.target); });
   if (linked.size) { lines.push('\nCONNECTED TO THEM:'); [...linked].slice(0, 20).forEach(id => lines.push('- ' + objLine(objs.get(id)))); }
   // nearby: the closest other drawings around them
   const bs = ids.map(id => bbOf(objs.get(id))), cx = b => b.x + b.width / 2, cy = b => b.y + b.height / 2;

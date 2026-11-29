@@ -425,7 +425,7 @@ const builders = {
     let b = null;
     if (c.around.length) {
       // arrows are left out (they reach other things), except a loop from a drawing back to itself, which is part of it
-      const isLoop = o => o.cmd.cmd === 'arrow' && !Array.isArray(o.cmd.from) && String(o.cmd.from) === String(o.cmd.to);
+      const isLoop = o => o.cmd.cmd === 'arrow' && isLoopArrow(o.cmd);
       const things = c.around.filter(id => objs.has(id) && (isLoop(objs.get(id)) || !['arrow', 'line', 'highlight', 'brace', 'frame'].includes(objs.get(id).cmd.cmd)));
       b = unionBox(things.length ? things : c.around); if (!b) return false;
     } else b = { x: c.x, y: c.y, width: c.w, height: c.h };
@@ -555,8 +555,26 @@ const builders = {
   },
 };
 
+// where an arrow's ends are: "dir" makes both from the one drawing given (out of it: from its side; into it: to the side
+// facing where it comes from), else from/to as given
+const DIR_SIDE = { up: 'top', down: 'bottom', left: 'left', right: 'right' }, OPPOSITE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+function arrowEnds(c) {
+  if (!c.dir) return [c.from, c.to];
+  if (c.from) { const side = DIR_SIDE[c.dir]; return [{ of: c.from, side, at: 0.5, out: 0 }, { of: c.from, side, at: 0.5, out: c.len }]; }
+  const side = OPPOSITE[DIR_SIDE[c.dir]]; return [{ of: c.to, side, at: 0.5, out: c.len }, { of: c.to, side, at: 0.5, out: 0 }];
+}
 function endRef(ref) {
   if (Array.isArray(ref)) return { pt: [num(ref[0], 0), num(ref[1], 0)] };
+  // a point on a drawing's side (9 out, as an arrow between drawings stops), "out" further; or its middle
+  if (isAnchor(ref)) {
+    const o = objs.get(ref.of); if (!o) return null;
+    const b = bbOf(o), g = 9 + ref.out, at = ref.at;
+    if (ref.side === 'top') return { pt: [b.x + at * b.width, b.y - g] };
+    if (ref.side === 'bottom') return { pt: [b.x + at * b.width, b.y + b.height + g] };
+    if (ref.side === 'left') return { pt: [b.x - g, b.y + at * b.height] };
+    if (ref.side === 'right') return { pt: [b.x + b.width + g, b.y + at * b.height] };
+    return { pt: [b.x + b.width / 2, b.y + b.height / 2] };
+  }
   const o = objs.get(String(ref)); if (!o) return null;
   return { box: bbOf(o) };
 }
@@ -577,9 +595,9 @@ function edgePoint(box, toward) {
   return [cx + dx * t, cy + dy * t];
 }
 const LOOP_SIDES = ['right', 'left', 'above', 'below'];
-const isLoopArrow = c => !Array.isArray(c.from) && String(c.from) === String(c.to);
+const isLoopArrow = c => !c.dir && typeof c.from === 'string' && !!c.from && c.from === c.to;
 function arrowGeometry(c) {
-  const a = endRef(c.from), b = endRef(c.to); if (!a || !b) return null;
+  const [ef, et] = arrowEnds(c), a = endRef(ef), b = endRef(et); if (!a || !b) return null;
   // an arrow from a drawing back to itself ("repeat"): a loop out of one side (c.loop), not a dot at its centre
   if (isLoopArrow(c)) {
     const bx = a.box, side = LOOP_SIDES.includes(c.loop) ? c.loop : 'right', cx = bx.x + bx.width / 2, cy = bx.y + bx.height / 2;
@@ -633,18 +651,18 @@ function textBoxes(skipId) {
 // what an arrow is routed round: the drawings, highlights and braces, all writing (its ends' labels too) and the other
 // arrows joining the same ends
 function arrowEnv(c) {
-  const m = 8, ends = new Set([String(c.from), String(c.to)]);
+  const m = 8, [ef, et] = arrowEnds(c), ends = new Set([endId(ef), endId(et)].filter(Boolean));
   // a free end inside a drawing points into it: the arrow may cross that drawing's outline, but not its writing, except
   // right at that end (an arrow pointing at one word of a formula). into: id → 'from', 'to' or 'both'
   const into = new Map();
-  for (const [e, side] of [[c.from, 'from'], [c.to, 'to']]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) into.set(o.cmd.id, into.has(o.cmd.id) && into.get(o.cmd.id) !== side ? 'both' : side); }
+  for (const [e, side] of [[ef, 'from'], [et, 'to']]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) into.set(o.cmd.id, into.has(o.cmd.id) && into.get(o.cmd.id) !== side ? 'both' : side); }
   const atEnd = id => ends.has(id) || into.has(id);
   // a highlight on an end, or a brace on nothing but its ends, belongs to them (an arrow into a boxed formula crosses its box)
   const endish = o => atEnd(o.cmd.id) || (o.cmd.cmd === 'highlight' && atEnd(String(o.cmd.target))) || (o.cmd.cmd === 'brace' && (o.cmd.around || []).length > 0 && o.cmd.around.every(atEnd));
   const pad = b => ({ x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m });
   const solid = [...objs.values()].filter(o => (BOXLIKE.has(o.cmd.cmd) || MARKS.has(o.cmd.cmd)) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), endish(o)]);
-  const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !Array.isArray(o.cmd.from) && !Array.isArray(o.cmd.to)
-    && ends.has(String(o.cmd.from)) && ends.has(String(o.cmd.to))).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
+  const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !o.cmd.dir && typeof o.cmd.from === 'string' && typeof o.cmd.to === 'string'
+    && ends.has(o.cmd.from) && ends.has(o.cmd.to)).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
   // the lines of all other arrows, so a label is never written across one
   const lines = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1])
     .map(([id, g2]) => { const n = Math.ceil(clamp(Math.hypot(g2[2][0] - g2[0][0], g2[2][1] - g2[0][1]) / 8, 20, 200)); return [id, Array.from({ length: n - 1 }, (_, k) => bezierAt(g2, (k + 1) / n))]; });

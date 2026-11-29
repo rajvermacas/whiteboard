@@ -66,7 +66,15 @@ function normalizeShape(t, raw, c = { cmd: t, id: str(raw.id, 40) }) {
     case 'bars': c.values = (Array.isArray(raw.values) ? raw.values : [0]).slice(0, 14); c.labels = Array.isArray(raw.labels) ? raw.labels.slice(0, 14) : null; c.w = raw.w != null ? num(raw.w, 240, 60, 2000) : null; c.h = raw.h != null ? num(raw.h, 150, 40, 1200) : null; c.label = label; break;
     case 'plot': c.w = raw.w != null ? num(raw.w, 280, 60, 2000) : null; c.h = raw.h != null ? num(raw.h, 170, 40, 1200) : null; c.fn = str(raw.fn, 20) || null; c.points = Array.isArray(raw.points) ? raw.points.slice(0, 200).filter(Array.isArray).map(p => [num(p[0], 0), num(p[1], 0)]) : null; c.marks = Array.isArray(raw.marks) ? raw.marks.slice(0, 10) : null; c.domain = Array.isArray(raw.domain) ? raw.domain.slice(0, 2) : null; c.label = label; break;
     case 'line': c.points = (Array.isArray(raw.points) ? raw.points : []).slice(0, 120).filter(Array.isArray).map(p => [num(p[0], 0), num(p[1], 0)]); if (c.points.length < 2) return null; c.smooth = !!raw.smooth; c.width = num(raw.width, 3, 1, 14); c.dash = !!raw.dash; c.color = col(raw.color, '#1f2328'); break;
-    case 'arrow': c.from = Array.isArray(raw.from) ? [num(raw.from[0], 0), num(raw.from[1], 0)] : str(raw.from, 40); c.to = Array.isArray(raw.to) ? [num(raw.to[0], 0), num(raw.to[1], 0)] : str(raw.to, 40); c.label = label; c.curve = num(raw.curve, 0, -ARROW_CURVE_MAX, ARROW_CURVE_MAX); c.loop = ['right', 'left', 'above', 'below'].includes(raw.loop) ? raw.loop : 'right'; c.loopRow = Math.round(num(raw.loopRow, 0, 0, 3)); c.dash = !!raw.dash; c.width = raw.width != null ? num(raw.width, 2.8, 1, 10) : null;
+    case 'arrow': {
+      const end = v => Array.isArray(v) ? [num(v[0], 0), num(v[1], 0)] : isAnchor(v) ? (str(v.of, 40) ? { of: str(v.of, 40), side: ANCHOR_SIDES.includes(v.side) ? v.side : 'center', at: num(v.at, 0.5, 0, 1), out: num(v.out, 0, 0, 600) } : null) : str(v, 40);
+      c.from = end(raw.from); c.to = end(raw.to);
+      // "dir": an arrow out of one drawing ({"from":id,"dir":"up"}) or into it ({"to":id,"dir":"down"}), "len" long
+      c.dir = ARROW_DIRS.includes(raw.dir) ? raw.dir : null; c.len = num(raw.len, 90, 30, 600);
+      if (c.dir) { if (!((typeof c.from === 'string' && c.from && !c.to) || (typeof c.to === 'string' && c.to && !c.from))) { normalizeWhy = '"dir" goes with exactly one end, a drawing\'s id: {"from":"<id>","dir":"up"} points out of it, {"to":"<id>","dir":"down"} points into it'; return null; } }
+      else if (!c.from || !c.to) { normalizeWhy = 'an arrow needs "from" and "to" (drawing ids or anchors {"of":id,"side":…}), or one id and "dir"'; return null; }
+    }
+      c.label = label; c.curve = num(raw.curve, 0, -ARROW_CURVE_MAX, ARROW_CURVE_MAX); c.loop = ['right', 'left', 'above', 'below'].includes(raw.loop) ? raw.loop : 'right'; c.loopRow = Math.round(num(raw.loopRow, 0, 0, 3)); c.dash = !!raw.dash; c.width = raw.width != null ? num(raw.width, 2.8, 1, 10) : null;
       if (Array.isArray(c.from) && Array.isArray(c.to) && Math.hypot(c.to[0] - c.from[0], c.to[1] - c.from[1]) < 20) { normalizeWhy = 'arrow is under 20 board units long: [x,y] are board units, not a plane\'s values (inside axes use its "vectors")'; return null; }
       break;
     case 'sequence': {
@@ -277,7 +285,7 @@ function fit(animate = true) {
 // ======================================================================
 function overlaps(a, b, m = 30) { return a.x < b.x + b.width + m && a.x + a.width + m > b.x && a.y < b.y + b.height + m && a.y + a.height + m > b.y; }
 const wraps = (o, id) => Array.isArray(o.cmd.around) && o.cmd.around.includes(id);
-function dependentsOf(id) { const out = []; for (const [k, o] of objs) if (o.cmd.from === id || o.cmd.to === id || o.cmd.target === id || o.cmd.on === id || wraps(o, id)) out.push(k); return out; }
+function dependentsOf(id) { const out = []; for (const [k, o] of objs) if (o.cmd.from === id || o.cmd.to === id || (isAnchor(o.cmd.from) && o.cmd.from.of === id) || (isAnchor(o.cmd.to) && o.cmd.to.of === id) || o.cmd.target === id || o.cmd.on === id || wraps(o, id)) out.push(k); return out; }
 // arrows and highlights go away with their object; frames and braces just re-fit around what is left
 function hardDependentsOf(id) { return dependentsOf(id).filter(k => !['frame', 'brace'].includes(objs.get(k).cmd.cmd)); }
 // frames and braces last: they fit round the others (a brace stands outside a highlight on the same drawing)
@@ -294,12 +302,15 @@ function rebuild(id) {
   o.g = built.g; o.off = [0, 0]; o.bb = measure(built.g);
 }
 
-// An arrow with a free [x,y] end is drawn where it was put or not at all: bent round things it would no longer point
-// where it was meant to, and drawn over them it scribbles on them. Returns why it cannot be drawn, or null.
-const isFreeArrow = c => c.cmd === 'arrow' && (Array.isArray(c.from) || Array.isArray(c.to));
+// An arrow with a fixed end (a point [x,y], an anchor on a drawing's side, or "dir") is drawn where it was put or not at
+// all: bent round things it would no longer point where it was meant to, and drawn over them it scribbles on them.
+// Returns why it cannot be drawn, or null.
+const isFreeArrow = c => c.cmd === 'arrow' && (Array.isArray(c.from) || Array.isArray(c.to) || isAnchor(c.from) || isAnchor(c.to) || !!c.dir);
 function freeArrowBlocked(c) {
   const hit = arrowHits(c); if (!hit.length) return null;
-  return `arrow ${c.id} was not drawn: it would land on ${hit.slice(0, 3).map(h => `${h} (${nameOf(h)})`).join(', ')} (from/to [x,y] are board units). Join drawings by id, or draw arrows inside your own picture as "a" entries of a sketch/parts`;
+  const on = hit.slice(0, 3).map(h => `${h} (${nameOf(h)})`).join(', ');
+  if (Array.isArray(c.from) || Array.isArray(c.to)) return `arrow ${c.id} was not drawn: it would land on ${on} ([x,y] are board units: guessed points miss). Attach it to the drawing instead: {"from":"<id>","dir":"up"} (out of it), {"to":"<id>","dir":"right"} (into it), or an end {"of":"<id>","side":"top"}; inside your own picture use "a" entries of a sketch/parts`;
+  return `arrow ${c.id} was not drawn: it would land on ${on}. Point it out of another side, or make it shorter ("len" / "out")`;
 }
 // What a new or moved drawing must keep clear of: other drawings and braces (30 apart), any writing (10), arrow lines
 // (18: room for a highlight round either later) and highlights (8). skip: the drawing itself and what hangs on it.
@@ -543,7 +554,7 @@ function drawSelection() {
 }
 function nameOf(id) {
   const o = objs.get(id); if (!o) return id;
-  const c = o.cmd, t = c.label || c.text || (c.cmd === 'icon' ? c.name : c.cmd === 'tokens' ? c.items.map(i => i.text).join(' ') : c.cmd === 'highlight' ? `highlight on ${c.target}` : c.cmd === 'arrow' ? `arrow ${typeof c.from === 'string' ? c.from : '·'}→${typeof c.to === 'string' ? c.to : '·'}` : c.id);
+  const c = o.cmd, t = c.label || c.text || (c.cmd === 'icon' ? c.name : c.cmd === 'tokens' ? c.items.map(i => i.text).join(' ') : c.cmd === 'highlight' ? `highlight on ${c.target}` : c.cmd === 'arrow' ? `arrow ${endId(c.from) || '·'}→${endId(c.to) || '·'}` : c.id);
   return String(t).replace(/\n/g, ' ').slice(0, 28);
 }
 function updateSelectionUI() {

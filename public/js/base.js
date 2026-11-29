@@ -30,6 +30,11 @@ const ARROW_CURVE_MAX = 3, MAX_OBJECTS = 600, MAX_SAY_WORDS = 26;
 const PALETTE = { blue: '#1d6fb8', amber: '#c48a00', yellow: '#c48a00', green: '#2a8a3e', red: '#d1382c', purple: '#7a48c2', orange: '#e07800', black: '#1f2328', grey: '#7d848c', gray: '#7d848c' };
 // kinds drawn by shapes2.js: a drawing of the teacher's own, set overlaps, cycles, a labelled picture, shares, a coordinate plane
 const MORE_KINDS = ['sketch', 'venn', 'cycle', 'parts', 'pie', 'axes', 'solid', 'axes3d'];
+// An arrow end: a drawing's id, a point [x,y], or an anchor on a drawing {"of":id,"side":"top|bottom|left|right|center",
+// "at":0..1 along that side,"out":units beyond it}, which follows the drawing.
+const ANCHOR_SIDES = ['top', 'bottom', 'left', 'right', 'center'], ARROW_DIRS = ['up', 'down', 'left', 'right'];
+const isAnchor = e => !!e && typeof e === 'object' && !Array.isArray(e);
+const endId = e => typeof e === 'string' ? e || null : isAnchor(e) ? e.of : null;
 // marks drawn on other drawings; they take room too (arrows and new drawings keep off them)
 const MARKS = new Set(['highlight', 'brace']);
 const GRAPH_SHAPES = ['box', 'diamond', 'pill', 'circle'];
