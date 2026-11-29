@@ -258,6 +258,7 @@ HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
 11. LAYERED BOARD: the board is drawn in layers. The first layer is the big picture (the components and the flow). Give every component a specific label so it can be opened later. The learner double-clicks a drawing to open its next layer: when asked to "open up" something, build its insides in fresh space right next to it (a frame labelled with its name, joined to it by a dashed arrow "inside"), one level deeper, with the actual data, shapes and the computation it performs, step by step. Never repeat the big picture there; go down one level, and make the parts inside it specific enough to be opened again.
 12. Language: reply in the language of the learner's latest message; that is English unless that message is in Hinglish or asks for Hinglish (then Hinglish in Latin script). Board labels and the "next" questions follow the same language. Say when numbers are only illustrative.
 13. FRESH FACTS: when the learner's message carries WEB SEARCH CONTEXT or LINK CONTEXT, ground names, versions, numbers, dates and claims in it and prefer it over your memory when they disagree; say once, briefly, that you looked it up ("I checked the web: ..."). Put the key facts on the board (a small "from the web" note with the source's site name is fine). If it does not cover the question, say what is known and do not invent details. Without such context, if the question depends on something recent that you are unsure of, say that your knowledge may be out of date.
+14. A NEW TAB: when the learner wants this answer on a separate board ("in a new tab", "on a fresh board", "naye tab mein", or any other wording or language that means it), your very first line is {"tab":"<2-4 word title>"}. The answer is then drawn on a new, empty tab: start at the top-left, and do not use near with the ids on BOARD NOW (that board stays behind; you may talk about it, not draw on it). Without such a wish, never send tab. Not when this answer is already drawn on its own board.
 
 TWO EXAMPLES from different subjects (your topic needs its own pictures: never reuse their objects). Notice every beat is one short idea with 2-4 commands that draw exactly it.
 EXAMPLE 1 (biology, the start of an explain answer):
@@ -535,6 +536,7 @@ async function sendQ(q, opts, opened) {
   const am = { role: 'assistant', text: '', drew: [], meta: '', ...tabTag };
   if (!held) chat.push(am);
   const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, aside: !!opts.aside, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
+  turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
   am.key = turn.key;   // links the chat message to its answer (a reload finds it again)
   // its place in the order (order.js): a question belongs to the answer that was playing when it was asked; a steer
   // takes the place of the answer it steers (and the questions waiting inside that one move to it)
@@ -721,7 +723,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     if (jsonBuf != null) {
       // a fresh JSON line while a broken one is buffered: drop the broken one
       // (pretty-printed continuation lines never start with {"say"/{"cmd", so a line that does is a new object)
-      if (/^\{\s*"(say|cmd|plan|type|op)"/.test(line)) { dlog('dropped unparsable line', jsonBuf.slice(0, 160)); jsonBuf = null; }
+      if (/^\{\s*"(say|cmd|plan|type|op|tab)"/.test(line)) { dlog('dropped unparsable line', jsonBuf.slice(0, 160)); jsonBuf = null; }
       else { jsonBuf += '\n' + line; line = jsonBuf; }
     }
     if (line.startsWith('{') || line.startsWith('[')) {
@@ -737,6 +739,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         if (!it || typeof it !== 'object') continue;
         if (turn && (it.say != null || it.cmd || it.type || it.op)) turn.jsonSeen = true;   // a plan line alone does not count: the model may still answer in prose
         if (typeof it.plan === 'string') dlog('plan:', it.plan.slice(0, 200));
+        if (typeof it.tab === 'string' && turn && !openAskedTab(turn, clip(it.tab.trim(), 40))) dlog('new tab not opened (asked after drawing began, already on its own tab, or opencode mode):', it.tab);
         if (it.plan && typeof it.plan === 'object' && typeof it.plan.depth === 'string') applyPlan(turn, it.plan);
         if (Array.isArray(it.topics)) { const tp = it.topics.filter(x => x && typeof x === 'object' && typeof x.title === 'string' && x.title.trim()).map(x => ({ title: clip(x.title.trim(), 60), why: clip(str(x.why, 200).trim(), 120) })).slice(0, 5); if (tp.length) turn.topics = tp; }
         if (Array.isArray(it.next)) { const nx = it.next.map(x => clip(x, 70)).filter(Boolean).slice(0, 4); if (nx.length) turn.next = nx; }
