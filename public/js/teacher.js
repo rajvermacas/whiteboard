@@ -597,13 +597,15 @@ async function sendQ(q, opts, opened) {
   const thinkTimer = setInterval(showThinking, 500);
 
   let modelApplied = null, failed = false, drawing = false;
+  const useAgent = !!opts.agent;   // 🤖 Agent: researched by the agent first (agent.js), instead of the web search step
   try {
     const opts = { model, effort, run, turn, signal: myAbort.signal, onReasoning: n => { reasoningChars += n; }, onContent: n => { contentChars += n; } };
     // links in the question: the server reads them first (the answer then gets them from its cache)
     await readLinksFirst(q, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
     // could the web help? the server decides (leaning to yes) and searches; the answer then gets the results
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
-    const searched = /^what is inside /.test(turn.q || '') ? false : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
+    if (useAgent) await agentFirst(messages, q, model, effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
+    const searched = /^what is inside /.test(turn.q || '') || useAgent ? false : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
     linkStatus = ''; showThinking();
     const first = { ...opts, search: searched };
     let r1;
@@ -651,6 +653,8 @@ async function sendQ(q, opts, opened) {
         : code === 'thinking_budget' ? `${modelName(model)} used its whole token budget thinking and never wrote an answer. Pick a lower reasoning level (⚙ in the chat header) or another model, then ask again.`
         : code === 'not_granted' ? `The API key was rejected (${err.message}). Check ${keyNameFor(model)} in .env (just the key, nothing before it) and restart the server.`
         : code === 'no_api_key' ? `No API key on the server. Put ${keyNameFor(model)} in .env and restart.`
+        : code === 'agent_model' ? `The research agent could not run: ${err.message}`
+        : code === 'agent_failed' ? `The research agent failed, so the question was not answered: ${err.message}. Ask again, or turn 🤖 Agent off.`
         : code === 'empty' ? `${modelName(model)} returned an empty answer. Try again, or pick another model.`
         : code === 'no_lines' ? `${modelName(model)}'s answer (tried twice) had nothing the board can say or draw${err.message ? `: it began “${err.message}”` : ''}. Ask again, or pick another model.`
         : code === 'cut_off' ? `${modelName(model)}'s ${drawing ? 'drawing' : 'answer'} stopped midway (the connection ended early). What arrived is shown; ask again to get the rest.`

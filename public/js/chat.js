@@ -617,6 +617,7 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
+  if (takeAgent()) extra = { ...extra, agent: true };   // 🤖 Agent was on: this question is researched first
   const r = askRoute(mode);
   dlog('user: asks', JSON.stringify(clip(q, 60)), '· key:', mode, '· state:', r.state, '· route:', r.how + (r.back ? ' (back to live)' : ''), '· live:', lab(liveTurn));
   // looking back: go back to the live board and pick the set-aside answer up where it was (still paused if it was

@@ -10,7 +10,8 @@ const crypto = require('crypto');
 const links = require('./links');   // reads links in the learner's message (LINK_FETCH=off disables)
 const hex = require('./hex');   // speak a question through the running Hex app (hold E on the board)
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
-const { makeVoiceScript } = require('./voicescript');   // Hinglish lines → mixed script for Maya, by a fast model
+const { makeVoiceScript } = require('./voicescript');
+const { handleAgent } = require('./agent');   // a research agent (opencode, read-only) for a question, before the teacher answers   // Hinglish lines → mixed script for Maya, by a fast model
 
 // ---------- .env loader (tiny, no dependency) ----------
 function loadEnv(file) {
@@ -302,9 +303,9 @@ maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
 // untrusted context. WEB_SEARCH=off turns it off; Tavily is used when TAVILY_API_KEY is set, DuckDuckGo otherwise.
 const searchOn = () => links.enabled() && !/^(0|off|false|no)$/i.test(process.env.WEB_SEARCH || '');
 // the learner's own words (without the BOARD NOW state the app puts in front of them)
-// the learner's own words: the blocks the app puts in front of them (LEARNING HISTORY, BOARD NOW, in any order) are
+// the learner's own words: the blocks the app puts in front of them (LEARNING HISTORY, AGENT RESEARCH, BOARD NOW, in any order) are
 // not theirs, so a link or a word in them never decides a web search or a link to read
-const APP_BLOCK = /^\s*(?:LEARNING HISTORY[\s\S]*?END OF LEARNING HISTORY|BOARD NOW[\s\S]*?END OF BOARD NOW)\s*/;
+const APP_BLOCK = /^\s*(?:LEARNING HISTORY[\s\S]*?END OF LEARNING HISTORY|AGENT RESEARCH[\s\S]*?END OF AGENT RESEARCH|BOARD NOW[\s\S]*?END OF BOARD NOW)\s*/;
 function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.replace(APP_BLOCK, ''); } while (t !== was); return t; }
 const lastUserText = msgs => { for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -708,6 +709,7 @@ const server = http.createServer(async (req, res) => {
       try { const text = await hex[act](); return sendJSON(res, 200, act === 'stop' ? { text } : { ok: true }); }
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
+    if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody);
     if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);
