@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — the queue, the prompt, sending a question and streaming the answer */
+/* Boardy — the queue, the prompt, sending a question and streaming the answer */
 'use strict';
 // ======================================================================
 // queue: say lines type while the commands after them draw

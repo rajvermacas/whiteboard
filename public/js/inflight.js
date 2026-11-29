@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — the lesson in progress survives a reload. Saved on the server next to the session
+/* Boardy — the lesson in progress survives a reload. Saved on the server next to the session
  * (sessions/<id>.inflight.json, via /api/sessions/<id>/inflight), like a checkpoint: what the teacher was about to say
  * and draw (lines that already arrived but had not played), side answers waiting, answers set aside, the paused state
  * and the open Ask whiteboard popups. Which tab was open and each tab's camera are already in the session itself.

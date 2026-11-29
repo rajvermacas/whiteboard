@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — 3D, drawn the way a teacher draws it on a board (not a model you can spin):
+/* Boardy — 3D, drawn the way a teacher draws it on a board (not a model you can spin):
  *   solid   a cube, cuboid, pyramid, prism, cylinder, cone, sphere or hemisphere, hidden edges dashed, with measured
  *           edges labelled (l, w, h, r, …) and one face shaded if asked
  *   axes3d  x, y, z axes over a floor grid, with points (dashed drop lines to the floor), vectors, lines and a surface

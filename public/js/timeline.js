@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — toolbar, steps & timeline, sessions (persistence) */
+/* Boardy — toolbar, steps & timeline, sessions (persistence) */
 'use strict';
 // ======================================================================
 // toolbar

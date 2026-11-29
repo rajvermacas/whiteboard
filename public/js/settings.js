@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — model picker, narration, topic dialog, opencode mode and boot */
+/* Boardy — model picker, narration, topic dialog, opencode mode and boot */
 'use strict';
 // ======================================================================
 // model picker
@@ -127,7 +127,7 @@ $('#modelSearch').onkeydown = e => {
   }
 };
 $('#copyLogBtn').onclick = async () => {
-  const info = [`Whiteboard Teacher debug log`, `browser: ${navigator.userAgent}`, `isolated: ${self.crossOriginIsolated}, cores: ${navigator.hardwareConcurrency}, webgpu: ${!!navigator.gpu}`,
+  const info = [`Boardy debug log`, `browser: ${navigator.userAgent}`, `isolated: ${self.crossOriginIsolated}, cores: ${navigator.hardwareConcurrency}, webgpu: ${!!navigator.gpu}`,
     `model: ${settings.model} · ${currentEffort()} · voice: ${JSON.stringify(voiceCfg())} · voice status: ${JSON.stringify(Voice.status())} (${Voice.device() || '-'})`,
     `queue: ${queue.length} waiting, running=${queueRunning}, streaming=${streaming}, speaking=${Voice.speaking()}, audio: ${Voice.audioState()}, last voice used: ${Voice.source() || '-'}`,
     `session: ${lesson ? `${lesson.session} “${lesson.topic}”` : '-'} · chat messages: ${chat.length} · board objects: ${objs.size} · steps: ${steps.length}`,
@@ -313,10 +313,10 @@ $('#topicForm').addEventListener('submit', async e => {
   renderTitle(); renderChat(); saveSoon();
 });
 function renderTitle() {
-  const t = $('#titleText'); t.textContent = lesson ? lesson.topic : 'Whiteboard Teacher';
+  const t = $('#titleText'); t.textContent = lesson ? lesson.topic : ''; $('#titleSep').hidden = !lesson;   // the Boardy wordmark always shows, then the topic
   if (lesson && lesson.session !== renderTitle.last) { renderTitle.last = lesson.session; dlog('session', lesson.session, JSON.stringify(lesson.topic)); }
   $('#topicBtn').title = lesson ? `${lesson.session}\n(click or press R to rename)` : 'Start a session';
-  document.title = lesson ? `${lesson.topic} — Whiteboard Teacher` : 'Whiteboard Teacher';
+  document.title = lesson ? `${lesson.topic} — Boardy` : 'Boardy';
 }
 
 // ======================================================================

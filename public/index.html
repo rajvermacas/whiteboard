@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Whiteboard Teacher</title>
+<title>Boardy</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%231d6fb8%22/%3E%3Cpath d=%22M8 24l3-9 10-10 6 6-10 10z%22 fill=%22%23fff%22/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,7 +16,7 @@
 <div id="app">
   <header id="toolbar">
     <button id="topicBtn" class="title" title="Change topic">
-      <span class="logo">✎</span><span id="titleText">Whiteboard Teacher</span><span class="caret">▾</span>
+      <span class="logo">✎</span><span class="brand">Boardy</span><span id="titleSep" class="brandSep" hidden>·</span><span id="titleText"></span><span class="caret">▾</span>
     </button>
     <span id="saveState"></span>
     <div class="tools">
@@ -31,7 +31,7 @@
         <button id="zoomIn" title="Zoom in">+</button>
       </span>
       <button id="penBtn" title="Draw on the board yourself (W)" aria-pressed="false">✏️ <span class="lbl">Draw</span></button>
-      <button id="micBtn" title="Hold to speak a question with Hex, let go to send (hold E)" aria-pressed="false">🎙️ <span class="lbl">Speak</span></button>
+      <button id="micBtn" title="Hold to speak a question with Hex, let go to send (hold E; hold Q to steer)" aria-pressed="false">🎙️ <span class="lbl">Speak</span></button>
       <span class="zoom" id="speedCtl" role="group" aria-label="Lesson speed">
         <button id="speedDown" title="Teach slower (J)" aria-label="Teach slower">−</button>
         <button id="speedVal" title="Lesson speed: back to normal (K)">1×</button>

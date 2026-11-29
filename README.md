@@ -1,6 +1,6 @@
-# Whiteboard Teacher (local)
+# Boardy (local)
 
-An AI teacher that explains **any topic** by drawing on an infinite whiteboard. You ask in the side chat; the teacher answers with short caption lines in the chat while a pen draws the explanation on the board: icons, token rows, message diagrams, time charts and labelled arrows rather than paragraphs. It is modelled on Claude's *whiteboard-teacher* artifact and uses **OpenCode Go**, **OpenRouter** and/or **OpenGateway** as the LLM. Each enabled provider's models show in the picker, labelled with the provider.
+**Boardy** (its name comes from white*board*) is an AI teacher that explains **any topic** by drawing on an infinite whiteboard. You ask in the side chat; the teacher answers with short caption lines in the chat while a pen draws the explanation on the board: icons, token rows, message diagrams, time charts and labelled arrows rather than paragraphs. It is modelled on Claude's *whiteboard-teacher* artifact and uses **OpenCode Go**, **OpenRouter** and/or **OpenGateway** as the LLM. Each enabled provider's models show in the picker, labelled with the provider.
 
 ## Run it
 

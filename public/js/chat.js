@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — chat UI, suggestions, question tree, side questions and going back */
+/* Boardy — chat UI, suggestions, question tree, side questions and going back */
 'use strict';
 // ======================================================================
 // chat UI
@@ -211,7 +211,7 @@ function updateSendBtn() {
   const teaching = working && !p && !scrub;
   $('#steerBtn').hidden = !(teaching || (p && !scrub));
   renderPendingPill();
-  tip($('#steerBtn'), `Steer (${STEER_KEY})`);
+  tip($('#steerBtn'), `Steer (${STEER_KEY}, or hold Q to say it)`);
   tip(sendBtn, teaching || (p && !scrub) ? 'Send as a side question (↵)' : 'Send (↵)');
   if (!(inkSinceAsk.size && !penMode)) input.placeholder = askPlaceholder();
 }

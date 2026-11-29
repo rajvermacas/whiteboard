@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — more kinds of drawing, beyond the components in shapes.js:
+/* Boardy — more kinds of drawing, beyond the components in shapes.js:
  *   sketch  an icon of the teacher's own, drawn from a shape list (the icons.js format), for anything not in the library
  *   venn    two or three overlapping sets, with the members of each region written in it
  *   cycle   stages that repeat (water cycle, a feedback loop), round a circle with arrows between them

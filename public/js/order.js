@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — the order questions are answered in.
+/* Boardy — the order questions are answered in.
  * Every question belongs to the answer that was playing when it was asked (its parent): a side question, a
  * double-click and a popup "draw it" alike. That makes a tree, answered depth first:
  *  - questions with the same parent are answered first asked, first answered: a later one never overtakes an earlier

@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — command normalisation, animation, camera, board operations and selection */
+/* Boardy — command normalisation, animation, camera, board operations and selection */
 'use strict';
 // ======================================================================
 // command normalisation (never trust generated input)

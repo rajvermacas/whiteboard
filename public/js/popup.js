@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — right-click → Ask whiteboard popups (quick Q&A, hand-off to the teacher) */
+/* Boardy — right-click → Ask whiteboard popups (quick Q&A, hand-off to the teacher) */
 'use strict';
 // ======================================================================
 // right-click a drawing → "Ask whiteboard": a small popup for quick Q&A about it (one drawing or the selection).
@@ -391,7 +391,7 @@ async function streamText(model, effort, session, messages, signal, search, onDe
 const KEYS = [
   ['Lesson', [['Play / pause', ['Space'], ['S']], ['Previous step', ['←'], ['A']], ['Next step', ['→'], ['D']], ['Teach slower', ['J']], ['Normal speed', ['K']], ['Teach faster', ['L']]]],
   ['Board', [['Draw on the board yourself (on / off)', ['W']], ['Zoom to fit everything', ['T']], ['Full screen', ['F']], ['Hide / show the chat', ['C']], ['Erase the selected drawing', ['Delete']], ['Clear the selection', ['Esc']]]],
-  ['Session', [['New session', ['N']], ['Open sessions', ['O']], ['Rename this session', ['R']], ['Speak a question (hold, let go to send)', ['E']], ['Jump to the chat box', ['Tab']], ['Back to the board from chat', ['Esc']]]],
+  ['Session', [['New session', ['N']], ['Open sessions', ['O']], ['Rename this session', ['R']], ['Speak a question (hold, let go to send)', ['E']], ['Speak to steer the answer (hold, let go to steer)', ['Q']], ['Jump to the chat box', ['Tab']], ['Back to the board from chat', ['Esc']]]],
   ['Mouse', [['Pan', ['Scroll']], ['Zoom', [/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl', 'Scroll']], ['Explain what is inside a drawing', ['Double-click']], ['Ask about a drawing, or the whole board', ['Right-click']]]],
   ['Help', [['Show these shortcuts', ['?']]]],
 ];
@@ -450,6 +450,8 @@ document.addEventListener('keydown', e => {
   if (k === 'r' && !typing && plain && !e.repeat && lesson) { e.preventDefault(); dlog('user: R → rename session'); $('#topicBtn').click(); return; }
   // E (held): speak a question with Hex; letting go sends it (dictate.js)
   if (k === 'e' && !typing && plain) { e.preventDefault(); if (!e.repeat) dictateDown('E'); return; }
+  // Q (held): the same, but letting go steers, as ⌘/Ctrl+Enter or ↪ Steer does
+  if (k === 'q' && !typing && plain) { e.preventDefault(); if (!e.repeat) dictateDown('Q', 'steer'); return; }
   // T zooms to fit everything on the board, the same as ⤢ Fit
   // W: the learner's pen on / off (the ✏️ Draw button)
   if (k === 'w' && !typing && plain && !e.repeat) { e.preventDefault(); dlog('user: W → draw', penMode ? 'off' : 'on'); $('#penBtn').click(); return; }

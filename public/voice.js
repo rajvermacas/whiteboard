@@ -1,4 +1,4 @@
-/* Narration engine for Whiteboard Teacher.
+/* Narration engine for Boardy.
  * Two engines, both generated on this computer by the app's server (/api/tts): Kokoro, and Maya 2 (natural Hindi,
  * for Hinglish; voices my_…). There is no fallback voice: if the chosen engine is not ready or fails, the line is
  * silent (the lesson keeps its pace) and the status says why.

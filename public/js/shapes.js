@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — building drawings: every object is one <g> made of parts */
+/* Boardy — building drawings: every object is one <g> made of parts */
 'use strict';
 // ======================================================================
 // building objects: every object is one <g> made of parts {el, kind: stroke|text|fade}

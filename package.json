@@ -1,5 +1,5 @@
 {
-  "name": "whiteboard-teacher",
+  "name": "boardy",
   "version": "1.0.0",
   "description": "A local AI teacher that explains any topic on an infinite whiteboard while talking \u2014 powered by OpenCode Go.",
   "private": true,

@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — the research agent: when the learner asks for it in their question ("cross-check with opencode
+/* Boardy — the research agent: when the learner asks for it in their question ("cross-check with opencode
  * on GLM 5.3 at high", read by the question planner), the question is researched first by an opencode agent (web
  * search, web fetch, files in the server's AGENT_DIR; agent.js on the server keeps it to that). Its findings are put in front of the question
  * as AGENT RESEARCH (marked, untrusted), and the teacher answers and draws as always. It works for a side question

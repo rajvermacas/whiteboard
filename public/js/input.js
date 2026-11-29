@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — pointer, wheel and keyboard on the board */
+/* Boardy — pointer, wheel and keyboard on the board */
 'use strict';
 // ======================================================================
 // pointer / wheel / keyboard

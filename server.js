@@ -1,4 +1,4 @@
-// Whiteboard Teacher — local server
+// Boardy — local server
 // Serves the app from ./public and proxies LLM calls to OpenCode Go, OpenRouter and/or OpenGateway, so the API keys
 // never reach the browser.
 // Zero dependencies: needs Node 18+ (uses built-in fetch). Run: node server.js
@@ -293,7 +293,7 @@ async function handleChat(req, res) {
 
 function upstreamFor(model, session) {
   return isOG(model) ? { base: OG_BASE, headers: { 'Authorization': `Bearer ${OG_KEY}`, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT } }
-    : isOR(model) ? { base: OR_BASE, headers: { 'Authorization': `Bearer ${OR_KEY}`, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT, 'X-Title': 'Whiteboard Teacher' } }
+    : isOR(model) ? { base: OR_BASE, headers: { 'Authorization': `Bearer ${OR_KEY}`, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT, 'X-Title': 'Boardy' } }
     : { base: API_BASE, headers: upstreamHeaders(String(session || '').slice(0, 100)) };
 }
 maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
@@ -771,6 +771,6 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   const providers = [API_KEY && `OpenCode Go (${API_BASE})`, OG_KEY && `OpenGateway (${OG_BASE})`, OR_KEY && `OpenRouter (${OR_BASE})`].filter(Boolean);
-  console.log(`\n  Whiteboard Teacher → http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}\n  LLM: ${providers.join(', ') || 'no provider key set'}, default model ${DEFAULT_MODEL}\n`);
+  console.log(`\n  Boardy → http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}\n  LLM: ${providers.join(', ') || 'no provider key set'}, default model ${DEFAULT_MODEL}\n`);
   if (process.env.TTS !== 'off') loadTTS(); // warm the voice up in the background
 });

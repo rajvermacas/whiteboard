@@ -1,4 +1,4 @@
-/* Whiteboard Teacher — tabs: a drawing opened up (double-click) or asked to be drawn from an Ask whiteboard popup
+/* Boardy — tabs: a drawing opened up (double-click) or asked to be drawn from an Ask whiteboard popup
  * gets its own board. Each tab keeps its drawings (its own <g> layer), camera and steps; the globals objs, layerObj,
  * camera and steps always point at the tab on screen, so the rest of the app works on "the board" unchanged.
  * The drawing it came from gets a ↗ badge that opens it. The chat stays one conversation; answers drawn on a tab are

@@ -1,9 +1,9 @@
-/* Whiteboard Teacher — front end
+/* Boardy — front end
  * An infinite SVG whiteboard plus a side chat. The LLM (via the local /api/chat proxy to OpenCode Go)
  * answers in JSON Lines: {"say": "..."} lines go to the chat, {"cmd": "..."} lines draw on the board.
  * Generated content is never executed: numbers are clamped, text goes in via textContent, lists are capped.
  */
-/* Whiteboard Teacher front end, split into plain scripts that share one global scope and load in order
+/* Boardy front end, split into plain scripts that share one global scope and load in order
  * (see index.html): base → shapes → board → input → popup → timeline → chat → teacher → settings.
  * Top-level code runs in that order; functions can be called from any file once the page has loaded. */
 'use strict';
