@@ -544,10 +544,11 @@ const builders = {
     else if (c.style === 'box') addStroke(g, parts, roughRect(b.x - p, b.y - p, b.width + 2 * p, b.height + 2 * p, r), c.color, { width: 3.5 });
     else {
       // a ring round something small; a rounded frame round a big drawing (a ring would reach far over its neighbours),
-      // or when the ring would run over other writing
+      // or when the ring would run over other writing or another drawing
       const rx = b.width / 2 + p + clamp(b.width * 0.21, 12, 32), ry = b.height / 2 + p + clamp(b.height * 0.21, 8, 32), cx = b.x + b.width / 2, cy = b.y + b.height / 2;
       const onRing = tb => { for (let i = 0; i < 120; i++) { const a = i / 120 * 2 * Math.PI, x = cx + rx * Math.cos(a), y = cy + ry * Math.sin(a); if (x > tb.x - 4 && x < tb.x + tb.width + 4 && y > tb.y - 4 && y < tb.y + tb.height + 4) return true; } return false; };   // the drawn ring wobbles a little
-      const crowded = textBoxes(c.id).some(([k, tb]) => k !== c.target && onRing(tb));
+      const crowded = textBoxes(c.id).some(([k, tb]) => k !== c.target && onRing(tb))
+        || [...objs.values()].some(o => o.cmd.id !== c.target && BOXLIKE.has(o.cmd.cmd) && onRing(bbOf(o)));
       if (Math.min(b.width, b.height) > 160 || crowded) addStroke(g, parts, rrPath(b.x - 14, b.y - 14, b.width + 28, b.height + 28, Math.min(34, b.height / 2 + 14)), c.color, { width: 3.5 });
       else addStroke(g, parts, roughEllipse(cx, cy, rx, ry, r, 1.12), c.color, { width: 3.5 });
     }
@@ -638,8 +639,8 @@ function arrowEnv(c) {
   const into = new Map();
   for (const [e, side] of [[c.from, 'from'], [c.to, 'to']]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) into.set(o.cmd.id, into.has(o.cmd.id) && into.get(o.cmd.id) !== side ? 'both' : side); }
   const atEnd = id => ends.has(id) || into.has(id);
-  // a highlight or brace on an end belongs to that end (an arrow into a boxed formula crosses its box)
-  const endish = o => atEnd(o.cmd.id) || (o.cmd.cmd === 'highlight' && atEnd(String(o.cmd.target))) || (o.cmd.cmd === 'brace' && (o.cmd.around || []).some(atEnd));
+  // a highlight on an end, or a brace on nothing but its ends, belongs to them (an arrow into a boxed formula crosses its box)
+  const endish = o => atEnd(o.cmd.id) || (o.cmd.cmd === 'highlight' && atEnd(String(o.cmd.target))) || (o.cmd.cmd === 'brace' && (o.cmd.around || []).length > 0 && o.cmd.around.every(atEnd));
   const pad = b => ({ x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m });
   const solid = [...objs.values()].filter(o => (BOXLIKE.has(o.cmd.cmd) || MARKS.has(o.cmd.cmd)) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), endish(o)]);
   const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !Array.isArray(o.cmd.from) && !Array.isArray(o.cmd.to)
@@ -678,8 +679,7 @@ function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow
 // is clear, on either side), and a loop goes out of the first clear side, so it is drawn right the first time. What it
 // gets is kept in the command. Routing may bend further (up to ±3) than the model is asked to (±1). When nothing is
 // clear it takes the gentle bend that runs into the fewest things, and the draw result reports what is left (layoutIssues).
-function routeArrow(c) {
-  const env = arrowEnv(c);
+function routeArrow(c, env = arrowEnv(c)) {
   if (!arrowHits(c, c.curve, c.loop, env).length) return;
   // a loop: the first clear side; when every side is taken, share one with its label on the next line
   if (isLoopArrow(c)) { for (const row of [0, 1, 2, 3]) for (const side of LOOP_SIDES) if (!arrowHits(c, c.curve, side, env, row).length) { c.loop = side; c.loopRow = row; return; } return; }
