@@ -50,8 +50,9 @@ async function runQueue() {
   for (;;) {
   while (queue.length) {
     await whilePaused();
-    // a background answer is ready: let the current sentence finish, then hand over before the next one starts
-    if (switchReq && queue[0] && queue[0].say != null) { await within(narrationDone, 8000); takeSwitch(); continue; }
+    // a background answer is ready: let the current sentence finish, then hand over before the next one starts (a
+    // sentence of the answer playing now: one that just took over says a line first, so a second steer never cuts it before it speaks)
+    if (switchReq && queue[0] && queue[0].say != null && lastSay && lastSay.turn === liveTurn) { await within(narrationDone, 8000); takeSwitch(); continue; }
     const it = queue.shift(); if (!it) continue;
     // the view follows the answer; an answer whose tab was closed is dropped (never drawn on another board), and
     if (it.turn && it.turn.tab && it.turn.tab !== activeTab) {
@@ -354,7 +355,7 @@ function buildMessages(question, selIds, inkIds = [], image = null, steer = fals
     }
     else msgs.push({ role: 'assistant', content: (m.text || '(drew only)') + (m.interrupted ? '\n(The learner interrupted me here with their next message.)' : '') + (m.drew && m.drew.length ? `\n(On the board I drew or changed: ${m.drew.join(', ')})` : '') });
   }
-  const text = historyPrompt() + boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here.] ' : '') + (steer ? '[I sent this while you were still answering, so you stopped after your current sentence. Take it into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
+  const text = historyPrompt() + boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here.] ' : '') + (steer ? '[I sent this while you were still answering. You keep talking until this reply is ready, then stop at the end of a sentence and this reply takes over, so start it with a short bridge ("Okay, …"), not by finishing your last sentence. Take my message into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
   const parts = [...(image ? [image] : []), ...pics].map(imagePart);
   msgs.push({ role: 'user', content: parts.length ? [{ type: 'text', text }, ...parts] : text });
   return msgs;
@@ -427,24 +428,9 @@ function outlinePrompt() {
   return `\nLESSON IN PROGRESS (taught: ${o.done} of ${o.parts.length} parts):\n${o.parts.map((x, i) => `${i < o.done ? '✓' : '·'} ${i + 1}. ${x}`).join('\n')}\n`;
 }
 
-// Steering: a message sent mid-answer. The model stops writing, the board finishes the sentence it is on
-// (voice and pen), the rest of that answer is dropped, and the new message is answered with that context.
-let steering = false;
-async function softStop() {
-  steering = true;
-  if (abortCtl) abortCtl.abort();
-  const k = queue.findIndex(x => x.say != null);
-  if (k >= 0) { dlog('steer: dropped', queue.length - k, 'queued lines'); if (queue[k].turn) queue[k].turn.msg.interrupted = true; queue.splice(k); }
-  const t0 = Date.now();
-  while ((streaming || queueRunning) && Date.now() - t0 < 25000) await sleep(80);
-  if (streamingLive() || queueRunning) {
-    dlog('steer: the sentence did not end, cutting just this answer short');
-    gen++; queue.length = 0; Voice.stop(); narrationDone = Promise.resolve(); if (abortCtl) { abortCtl.abort(); abortCtl = null; }
-    finishTyping(); hideIcon(pen); hideIcon(eraser);
-    for (let i = 0; i < 40 && queueRunning; i++) await sleep(50);
-  }
-  steering = false;
-}
+// Steering: a message sent mid-answer (⌘/Ctrl+Enter, ↪ Steer, hold Q). It is sent at once, in parallel, and the answer
+// it steers goes on meanwhile; once the steer's own answer arrives, it takes over at the end of the sentence being
+// said, and the rest of the steered answer is dropped (chat.js, releaseHeld). Unlike a side question, it never goes back.
 async function send(q, opts = {}) {
   // until its stream opens, the teacher must not go back to a set-aside answer
   let open = false; const opened = () => { if (!open) { open = true; sendsPending = Math.max(0, sendsPending - 1); } };
@@ -512,11 +498,9 @@ async function sendQ(q, opts, opened) {
   if (!opts.parallel) tabAway = false;     // asked while looking at another tab: afterwards the set-aside answer is gone back to
   if (opts.parallel) { /* the lesson keeps going; see releaseHeld */ }
   else if (opts.side) parkLive('question');
-  else if (opts.steer && (streamingLive() || queueRunning) && !scrub) {
-    const um = { role: 'user', text: q, steer: true }; // shown right away; the answer follows once the sentence ends
-    const pendingEl = bubble(um); pendingEl.classList.add('pending');
-    await softStop();
-    pendingEl.remove();
+  else if (opts.steer && (streamingLive() || queueRunning) && !scrub && askedIn) {
+    opts = { ...opts, parallel: true, steerOf: askedIn };   // asked in the background like a side question; see releaseHeld
+    askedIn.msg.text = askedIn.text.trim();   // what it has said so far is what the steer is answered against
   } else if (streamingLive() || queueRunning || replaying || scrub) stopAll(false, 'new question replaces the answer');
   if (scrub && !opts.parallel) exitScrub();   // a double-click while looking back is answered in the background: the step stays
   Voice.unlock();
@@ -538,7 +522,10 @@ async function sendQ(q, opts, opened) {
     if (!input.value.trim()) input.value = q;   // nothing was sent: the question waits in the box
     return;
   }
-  const messages = withTab(tabId, () => buildMessages(into ? into.note + q : q, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
+  // steers of the same answer still waiting: this one comes after them, so it is answered knowing what they asked
+  const before = opts.steerOf ? [...pendingHeld].filter(x => x.steerOf === opts.steerOf).map(x => `“${x.ask}”`) : [];
+  const asked = (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + q;
+  const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
   const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined };
   const held = !!opts.parallel;
@@ -553,7 +540,8 @@ async function sendQ(q, opts, opened) {
   // its place in the order (order.js): a question belongs to the answer that was playing when it was asked; a steer
   // takes the place of the answer it steers (and the questions waiting inside that one move to it)
   turn.seq = ++askSeq;
-  if (opts.steer && askedIn) { turn.parentTurn = askedIn.parentTurn || null; reparentQuestions(askedIn, turn); }
+  if (opts.steerOf) { turn.parentTurn = askedIn; turn.steerOf = askedIn; }   // waits inside the answer it steers; replaces it when it takes over
+  else if (opts.steer && askedIn) { turn.parentTurn = askedIn.parentTurn || null; reparentQuestions(askedIn, turn); }
   else turn.parentTurn = held ? askedIn || null : null;
   addToTree(turn, q, opts, askedIn);
   const body = turn.el.querySelector('.body'); body.classList.add('thinking');
@@ -565,7 +553,8 @@ async function sendQ(q, opts, opened) {
     turn.held = []; turn.heldUser = { msg: userMsg, el: ub, wait: w, cancel: cancelButton(turn, ub) }; turn.intro = opts.intro; turn.pulse = opts.pulse || null; turn.askedIn = askedIn;
     turn.pausedAsk = isPaused() && !scrub;   // asked while paused: the lesson stays paused until this answer plays (chat.js)
     // the note is "<what> · <time> · <tokens> · <then>"; the time and tokens are filled in live (showThinking below)
-    turn.heldUser.note = turn.pausedAsk ? ['⏳ Answering…', 'the lesson stays paused until it is ready']
+    turn.heldUser.note = turn.steerOf ? ['↪ Steering…', 'the teacher goes on until it is ready, then changes course']
+      : turn.pausedAsk ? ['⏳ Answering…', 'the lesson stays paused until it is ready']
       : scrub ? ['⏳ Opening it up…', 'it plays when you go back to the live board']
       : [opts.aside ? '⏳ Answering on the side…' : '⏳ Opening it up…', 'the lesson goes on until it is ready'];
     w.textContent = turn.heldUser.note.join(' ');
@@ -654,7 +643,7 @@ async function sendQ(q, opts, opened) {
     if (unloading) { await afterUnload(); if (err.name !== 'AbortError' && !myAbort.signal.aborted) err = Object.assign(new Error(''), { code: 'cut_off' }); }
     failed = true;
     if (turn.held && (err.name === 'AbortError' || myAbort.signal.aborted)) { dropHeld(turn, 'stopped'); return; }
-    if (err.name === 'AbortError' || myAbort.signal.aborted) { if (steering) am.interrupted = true; if (turn.thinking) { body.classList.remove('thinking'); body.textContent = '(stopped)'; turn.thinking = false; } }
+    if (err.name === 'AbortError' || myAbort.signal.aborted) { if (turn.thinking) { body.classList.remove('thinking'); body.textContent = '(stopped)'; turn.thinking = false; } }
     else {
       const code = err.code || 'network';
       dlog('answer failed', code, err.message);

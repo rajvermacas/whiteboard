@@ -21,7 +21,9 @@ function currentNode() {
 // the next question asked inside an answer (the earliest asked that is still waiting); null = top level
 function headOf(parent) {
   let best = null;
-  for (const t of pendingHeld) if (!t.dropped && (t.parentTurn || null) === parent && (!best || (t.seq || 0) < (best.seq || 0))) best = t;
+  // a steer of that answer comes first (it changes the answer the others were asked in)
+  const before = (a, b) => !b || (!!a.steerOf !== !!b.steerOf ? !!a.steerOf : (a.seq || 0) < (b.seq || 0));
+  for (const t of pendingHeld) if (!t.dropped && (t.parentTurn || null) === parent && before(t, best)) best = t;
   return best;
 }
 // may this answer take over at the next sentence? Only the next question of the answer the teacher is in

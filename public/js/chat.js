@@ -365,7 +365,8 @@ function releaseHeld(t, idle = false) {
     return;
   }
   if (isPaused()) dlog('ready while paused: plays now', lab(t));
-  parkLive('question');                   // the running answer is set aside (if it is still going) and continues afterwards
+  if (t.steerOf) cutForSteer(t);          // a steer: the answer it steers stops here for good
+  else parkLive('question');              // the running answer is set aside (if it is still going) and continues afterwards
   if (!t.held) return;                    // setting it aside woke a waiter that already took this answer over (or dropped it)
   pendingHeld.delete(t); if (waitingFor === t) waitingFor = null; renderPendingPill();
   chat.push(t.heldUser.msg, t.msg);
@@ -373,7 +374,7 @@ function releaseHeld(t, idle = false) {
   if (!ub.isConnected) msgBox.appendChild(ub);
   ub.after(t.el); scrollChat();
   // from: the answer it was asked inside (for the way back); after a sibling, that is still the answer it was asked in
-  t.from = t.askedIn && forks.some(f => f.turn === t.askedIn) ? t.askedIn : liveTurn; liveTurn = t; t.run.gen = gen;
+  t.from = t.steerOf ? t.steerOf.from || null : t.askedIn && forks.some(f => f.turn === t.askedIn) ? t.askedIn : liveTurn; liveTurn = t; t.run.gen = gen;
   if (!t.streamDone) { abortCtl = t.abort; activeStreams++; t.counted = true; streaming = true; }
   const items = t.held; t.held = null;
   if (t.intro) items.unshift({ say: t.intro, turn: t, run: t.run, voice: Voice.enabled() ? t.introVoice || Voice.prepare(t.intro) : null });
@@ -381,6 +382,26 @@ function releaseHeld(t, idle = false) {
   Voice.unlock();
   items.forEach(enqueue);
   saveSoon(); updateSendBtn(); kickHeads();
+}
+// A steer takes over (at the end of a sentence): the answer it steers ends here. What it had still to say and draw is
+// dropped and its stream stopped; it keeps what it said (marked interrupted, for the model); the steer takes its place
+// in the order, along with the questions asked inside it, and a later steer of it now steers this one.
+function cutForSteer(t) {
+  const s = t.steerOf;
+  const left = queue.filter(it => it.turn === s).length, cut = left > 0 || !s.streamDone;
+  if (currentItem && currentItem.cmd && currentItem.turn === s) currentItem.keep = true;   // the drawing being made stays in the steps
+  for (let i = queue.length - 1; i >= 0; i--) if (queue[i].turn === s) queue.splice(i, 1);
+  if (s.abort && !s.streamDone) s.abort.abort();
+  if (abortCtl === s.abort) abortCtl = null;
+  const fi = forks.findIndex(f => f.turn === s);   // it was set aside (a reload, a side question): it is not gone back to
+  if (fi >= 0) { forks.splice(fi, 1); parked = forks[forks.length - 1] || null; s.parkedQ = null; renderResumeBar(); }
+  // an answer that had already said everything is not marked cut short: the steer just comes after it
+  if (cut || fi >= 0) { s.steered = true; s.msg.interrupted = true; s.msg.text = s.text.trim(); }
+  t.parentTurn = s.parentTurn || null; reparentQuestions(s, t);
+  for (const x of pendingHeld) if (x !== t && x.steerOf === s) x.steerOf = t;
+  dlog('steer takes over:', lab(t), '· steered', lab(s), cut ? `· dropped ${left} lines${s.streamDone ? '' : ' (stream stopped)'}` : '(it had finished)');
+  gen++; Voice.stop(); narrationDone = Promise.resolve(); finishTyping(); hideIcon(pen); hideIcon(eraser);
+  setPaused(false); renderTreeSoon();
 }
 // the learner cancels a question still waiting to come in (a side question, a double-click, a popup's "draw it"):
 // its request is stopped and the answer never plays; a tab opened just for it, still empty, goes too
@@ -432,7 +453,7 @@ function addToTree(t, q, opts, askedIn) {
   const drill = /^what is inside /.test(t.q);
   t.asked = q; t.kind = opts.steer ? 'steer' : drill ? 'drill' : (opts.parallel || opts.side || opts.aside) ? 'side' : 'main';
   const open = x => x && qtree.includes(x) && !x.dropped;
-  if (t.kind === 'steer') { t.parent = askedIn ? askedIn.parent || null : null; if (askedIn) askedIn.steered = true; }
+  if (t.kind === 'steer') { t.parent = askedIn ? askedIn.parent || null : null; if (askedIn && !opts.steerOf) askedIn.steered = true; }   // a parallel steer marks it when it takes over
   else if (t.kind === 'side') t.parent = open(askedIn) ? askedIn : parked ? parked.turn : null;
   else if (t.kind === 'drill') t.parent = open(askedIn) ? askedIn : null;   // opening up a drawing of the answer on the board
   else t.parent = parked && open(parked.turn) ? parked.turn : null;          // a set-aside answer is still waiting: under it
@@ -522,6 +543,7 @@ function dropParked(all = false) {
   while (parked) {
     const p = popFork();
     reparentQuestions(p.turn, p.turn.parentTurn);   // questions asked inside it now wait in the answer it was asked in
+    for (const x of pendingHeld) if (x.steerOf === p.turn) x.steerOf = null;   // a steer of it has nothing left to cut
     if (p.abort && !p.turn.streamDone) p.abort.abort();
     p.turn.parkedQ = null; p.turn.msg.interrupted = true;
     if (!all) break;
@@ -548,7 +570,7 @@ function scheduleAutoBack() {
   // and they come in at a sentence boundary once they are ready.
   // (order.js decides: the front question of this tab if ready, else this tab's current topic, else wait here; up a
   // level only when the tab has nothing left)
-  const idle = () => !scrub && !(tabAway && parked) && !isPaused() && !sendsPending && !liveWorking() && !steering;
+  const idle = () => !scrub && !(tabAway && parked) && !isPaused() && !sendsPending && !liveWorking();
   let step = idle() ? nextStep() : null;
   if (step && step.resume && pauseHold()) step = { wait: pauseHeldFirst() };   // asked while paused: answered before going back
   if (!step || step.wait) { if (autoBack) { clearTimeout(autoBack); autoBack = null; } if (step && step.wait && waitingFor !== step.wait) { waitingFor = step.wait; dlog('waits on', tabTitle(tabOfTurnSafe(currentNode())) || 'Main', 'for', lab(step.wait)); renderPendingPill(); renderResumeBar(); } return; }
