@@ -1,10 +1,10 @@
-/* Boardy — the home screen: clicking the Boardy wordmark opens it over the board. Start a new lesson (with its first
+/* Boardy — the home screen: the app opens on it, and clicking the Boardy wordmark opens it again over the board. Start a new lesson (with its first
  * question, or empty), continue the one open now, or open a recent one; Esc or ✕ goes back to the board. */
 'use strict';
 const homeDlg = $('#homeDlg');
 const HOME_RECENT = 8;
-async function openHome() {
-  dlog('user: Boardy → home');
+async function openHome(why = 'user: Boardy') {
+  dlog(why, '→ home');
   saveNow(); await saveToServer();
   const cur = lesson && !untouched() ? lesson : null;
   $('#homeContinue').hidden = !cur;
@@ -24,7 +24,7 @@ async function openHome() {
     li.appendChild(b); ul.appendChild(li);
   }
 }
-$('#homeBtn').onclick = openHome;
+$('#homeBtn').onclick = () => openHome();
 $('#homeClose').onclick = () => homeDlg.close();
 $('#homeContinueBtn').onclick = () => homeDlg.close();
 $('#homeAll').onclick = () => { homeDlg.close(); openSessions(); };

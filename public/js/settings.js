@@ -475,6 +475,7 @@ function mcpSetup() {
   if (!had) newSession();
   focusBoard();
   await restoreInflight();   // a reload in the middle of the lesson: carry on where it was (paused until ▶)
+  if (!MCP_MODE) openHome('page load');   // the app opens on the Boardy home screen (opencode's MCP mode shows just the board)
   // test hook (used by the automated check only)
   window.__wbt = { objs, camera: () => camera, execCommand: (raw, animate = true) => { const c = normalize(raw); return c && execCommand(c, { gen }, animate); }, selection, stopAll, send, lesson: () => lesson, steps: () => steps, scrub: () => scrub, showStep, stepBy, exitScrub };
 })();
