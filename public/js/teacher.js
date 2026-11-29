@@ -473,27 +473,29 @@ async function readLinksFirst(q, ub, status, signal) {
 // if so it searches (Tavily, or DuckDuckGo) while the thinking line says so, and a note under the learner's message
 // says what was searched. Returns true when the answer should get the results. Best effort: failures just skip it.
 // The planner (server, one small call on the learner's own words) decides two things before the answer: a web search,
-// and whether the learner wants the answer on a new tab. A new tab is opened here, before anything is drawn, and the
-// teacher is told it draws on it. search=false (the agent researches instead): the planner still decides the tab.
+// whether the learner wants the answer on a new tab, and whether they asked for the research agent (and on which model).
+// A new tab is opened here, before anything is drawn, and the teacher is told it draws on it. With the agent (asked in
+// words, or 🤖 on: forceAgent) there is no web search: the agent researches. Returns {searched, agent: {model, effort}|null}.
 // If the planner fails (after one retry on the server), the question fails with the reason.
-async function searchFirst(messages, model, ub, status, signal, own, turn, search = true) {
+async function searchFirst(messages, model, ub, status, signal, own, turn, { forceAgent = false, effort = null } = {}) {
   const slim = messages.filter(m => m.role !== 'system').slice(-12).map(m => ({ role: m.role, content: Array.isArray(m.content) ? m.content.filter(p => p && p.type === 'text') : m.content }));
   const post = step => fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model, session: lesson.session, messages: slim, step, own }) })
     .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw Object.assign(new Error((j.error && j.error.message) || 'http ' + r.status), { code: (j.error && j.error.code) || 'planner_failed' }); return j; });
   const t0 = Date.now(), plan = await post('plan');
-  dlog('web search plan:', `${plan.search ? 'search' : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}`, `${Date.now() - t0}ms`);
+  const asked = plan.agent && plan.agent.use;
+  dlog('web search plan:', `${plan.search ? 'search' : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
   if (plan.tab && turn && openAskedTab(turn, clip(plan.tab, 40))) {
     const t = tabs.get(turn.tab), from = tabTitle(t.parent) || 'Main';
     const note = `[THIS ANSWER IS DRAWN ON ITS OWN BOARD: I asked for a new tab, so this is a new, empty tab named “${t.title}”, opened from the “${from}” board. BOARD NOW above is the “${from}” board, which stays behind: talk about it if it helps, but draw nothing there and do not use near with its ids. Start at the top-left of this empty tab, big and clear.]\n`;
     const last = messages[messages.length - 1];
     if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
   }
-  if (!search) return false;
+  if (forceAgent || asked) return { searched: false, agent: agentModelFor(asked ? plan.agent : {}, model, effort) };
   try {
-    if (!plan || !plan.search || !(plan.queries || []).length) return false;
+    if (!plan || !plan.search || !(plan.queries || []).length) return { searched: false, agent: null };
     status(`🔎 Searching the web: “${plan.queries[0].slice(0, 60)}”…`);
     const r = await post('run');
-    if (!r) return true;
+    if (!r) return { searched: true, agent: null };
     const hits = (r.results || []).flatMap(x => x.hits || []);
     const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
     dlog('web search:', (r.results || []).map(x => `“${x.q}” ${x.engine || ''} ${x.error ? 'failed: ' + x.error : (x.hits || []).length + ' results'}`).join(' | '), `${Date.now() - t0}ms`);
@@ -501,8 +503,8 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, searc
     note.textContent = hits.length ? `🔎 searched the web: ${[...new Set(hits.map(h => host(h.url)).filter(Boolean))].slice(0, 3).join(', ')}${hits.length > 3 ? ` (${hits.length} results)` : ''}` : '🔎 searched the web: nothing useful found';
     note.title = (r.results || []).map(x => `“${x.q}” (${x.engine || 'search'})\n${(x.hits || []).map(h => `• ${h.title}\n  ${h.url}`).join('\n')}`).join('\n\n');
     ub.appendChild(note); scrollChat();
-    return hits.length > 0;
-  } catch (e) { if (signal.aborted) throw e; dlog('web search failed', String(e)); return false; }
+    return { searched: hits.length > 0, agent: null };
+  } catch (e) { if (signal.aborted) throw e; dlog('web search failed', String(e)); return { searched: false, agent: null }; }
 }
 async function sendQ(q, opts, opened) {
   if (!lesson) newSession();
@@ -615,8 +617,9 @@ async function sendQ(q, opts, opened) {
     // could the web help? the server decides (leaning to yes) and searches; the answer then gets the results
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
     const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
-    const searched = drill ? false : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, !useAgent);
-    if (useAgent) await agentFirst(messages, q, model, effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
+    const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, { forceAgent: useAgent, effort });
+    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
+    const searched = pre.searched;
     linkStatus = ''; showThinking();
     const first = { ...opts, search: searched };
     let r1;

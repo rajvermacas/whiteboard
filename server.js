@@ -314,7 +314,7 @@ function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.r
 const ownOf = body => typeof body.own === 'string' && body.own.trim() ? body.own.slice(0, 8000) : null;
 const lastUserText = msgs => { if (msgs.own != null) return msgs.own; for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
 const today = () => new Date().toISOString().slice(0, 10);
-const PLANNER = () => `You read a learner's latest message before a whiteboard teacher answers it, and decide two things.
+const PLANNER = (models = '(none)') => `You read a learner's latest message before a whiteboard teacher answers it, and decide two things.
 
 1. SEARCH: whether to run a web search first. Today is ${today()}. Most questions do not need one: search only when a good answer needs current or latest information that may be newer than your training or may have changed since:
 - the latest, newest, current or recent state of something: news, releases, versions, prices, availability, benchmarks, leaderboards, rankings, who leads or owns what
@@ -324,9 +324,17 @@ const PLANNER = () => `You read a learner's latest message before a whiteboard t
 Do not search for concepts, fundamentals, how established things work (attention, transformers, hash maps, TCP, the chain rule, how React hooks work), history that is settled, arithmetic, small talk, or questions about the drawing on the board, even when they name a well-known thing. If you are unsure whether newer information matters, search.
 2. TAB: whether the learner wants this answer shown on a separate board (a new tab of the whiteboard). Words about WHERE to show the answer mean yes, in any wording or language: "explain it in a new tab", "do it in another tab", "show this on a fresh board", "naye tab mein samjhao", "alag board par". They mean yes even when the topic itself is about tabs, windows or apps ("what is the host window, explain it in a new tab"). A question whose subject is tabs, with no wish about where to show the answer ("how does a browser open a new tab?", "why does each tab get its own process?"), is no. When the message asks to explain or show something and names a new tab or board but you cannot tell which it is, it is yes. For yes, give a 2-4 word title for the tab (the subject, not the word "tab"); for no, give "". The tab decision never changes the search decision, and the search queries are about the subject only (never about opening tabs).
 
-Reply with JSON only, no other text: {"search": true or false, "queries": ["1 or 2 short web search queries in English"], "tab": "" or "<title>"}`;
+3. AGENT: whether the learner wants a research agent to look into this (opencode, "the agent", "the sub-agent", "ask opencode", "cross-check with opencode", "verify it with an agent", in any wording or language). Only an explicit wish for an agent or opencode is yes; a plain "check the web" is a web search, not the agent. If they name or hint at a model, give the id from MODELS below that best fits what they said, as your best guess: people say names loosely and miss versions ("GLM 5.3" → glm-5.3, "glm flash" → glm-5.3-flash, "deepseek" or "deepseek flash" → deepseek-v4.1-flash, "kimi" → the newest kimi, "gpt" → a gpt model). Pick within the family they named, even when the version or size they said is not listed ("gpt 9" with only gpt-6 listed → the gpt model): when several fit, the newest or the one whose words match best. Only when no model of that family or maker is listed at all, give "unknown:<what they said>". If they name no model, give "". Give a reasoning level only when they ask for one: a level word about thinking ("at high", "low reasoning", "max effort") or how hard to think ("think hard" → high); give it as one of that model's levels. Words that are part of a model's name or size ("ultra", "pro", "max" in "qwen max", "flash") are never a level. Otherwise "". For the agent, "search" is false (the agent researches instead).
+
+MODELS (OpenCode Go id: reasoning levels):
+${models}
+
+Reply with JSON only, no other text: {"search": true or false, "queries": ["1 or 2 short web search queries in English"], "tab": "" or "<title>", "agent": {"use": true or false, "model": "", "effort": ""}}`;
 // how long one planner call may take (a reasoning model under load needs more than a few seconds)
 const PLANNER_MS = () => Number(process.env.PLANNER_TIMEOUT_MS) || 15000;
+// the models the research agent can run on (opencode only has OpenCode Go's), for the planner and /api/agent
+const agentModels = async () => API_KEY ? (await getModels()).models.filter(m => m.provider === 'opencode') : [];
+const agentModelsText = async () => (await agentModels()).map(m => `${m.id}: ${m.efforts.length ? m.efforts.join(', ') : '-'}`).join('\n') || '(none)';
 // the planner: one call, asked once more if it fails; then the question fails with the reason (no rules stand in)
 async function planSearch(msgs, model, session, signal) {
   try { return await planOnce(msgs, model, session, signal); }
@@ -346,7 +354,7 @@ async function planOnce(msgs, model, session, signal) {
     const prefix = isOG(model) ? OG_PREFIX : isOR(model) ? OR_PREFIX : '';
     const up = upstreamFor(model, session + '-search');
     const body = { model: prefix ? model.slice(prefix.length) : model, stream: false, max_tokens: 1500, temperature: 0,
-      messages: [{ role: 'system', content: PLANNER() }, { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Learner's latest message:\n${q}` }] };
+      messages: [{ role: 'system', content: PLANNER(await agentModelsText()) }, { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Learner's latest message:\n${q}` }] };
     if (isOR(model)) body.reasoning = { effort: 'low' }; else body.reasoning_effort = 'low';
     const r = await fetch(`${up.base}/chat/completions`, { method: 'POST', headers: up.headers, body: JSON.stringify(body), signal: ac.signal });
     if (!r.ok) throw new Error('planner HTTP ' + r.status);
@@ -355,7 +363,11 @@ async function planOnce(msgs, model, session, signal) {
     const d = JSON.parse(m[0]);
     const queries = (Array.isArray(d.queries) ? d.queries : []).map(x => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 2);
     if (typeof d.search !== 'boolean') throw new Error('planner gave no search decision');
-    return { search: d.search && queries.length > 0, queries, tab: typeof d.tab === 'string' ? d.tab.trim().slice(0, 40) : '', via: 'planner' };
+    const ag = d.agent && typeof d.agent === 'object' ? d.agent : {};
+    const agent = { use: ag.use === true, model: typeof ag.model === 'string' ? ag.model.trim().slice(0, 80) : '', effort: typeof ag.effort === 'string' ? ag.effort.trim().toLowerCase().slice(0, 12) : '' };
+    // a model it named must be one of the list (or marked unknown, for the learner to see); a wrong id is a failed call
+    if (agent.use && agent.model && !agent.model.startsWith('unknown:') && !(await agentModels()).some(m => m.id === agent.model)) throw new Error(`planner named a model that is not on the list: ${agent.model}`);
+    return { search: d.search && queries.length > 0 && !agent.use, queries, tab: typeof d.tab === 'string' ? d.tab.trim().slice(0, 40) : '', agent, via: 'planner' };
   } catch (e) {
     throw ac.signal.aborted && !(signal && signal.aborted) ? new Error(`no answer in ${PLANNER_MS() / 1000}s`) : e;
   } finally { clearTimeout(timer); signal && signal.removeEventListener('abort', stop); }
@@ -726,7 +738,7 @@ const server = http.createServer(async (req, res) => {
       try { const text = await hex[act](); return sendJSON(res, 200, act === 'stop' ? { text } : { ok: true }); }
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
-    if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody);
+    if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody, agentModels);
     if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);

@@ -19,6 +19,8 @@ function workDir() {
 }
 const PROMPT = (question, context) => `You are the research assistant of a whiteboard teacher. A learner asked the question below during a lesson. Research it with your tools (web search, web fetch${process.env.AGENT_DIR ? ', and the files in this folder' : ''}) and report what you found, for the teacher to explain. Do not modify any file and do not run commands that change anything.
 
+When the learner asks to check, verify or cross-check something (often what the teacher said, given below), say plainly what is right, what is wrong and what the sources actually say.
+
 Reply with findings only: the key facts as short bullet points (at most 12), each with the source URL or file it came from, then one line saying how sure you are and what you could not confirm. At most 300 words. No greeting, no plan.
 ${context ? `\nWhat the lesson is about (for context only):\n${context}\n` : ''}
 The learner's question:
@@ -35,15 +37,18 @@ function stepLine(part) {
 }
 
 // POST /api/agent {model, effort, question, context} → SSE: {step:"…"} per tool step, then {done:true, text} or {error}
-async function handleAgent(req, res, readBody) {
+async function handleAgent(req, res, readBody, agentModels) {
   let body;
   try { body = JSON.parse(await readBody(req, 200000)); } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 'invalid_request', message: 'Bad JSON' } })); }
   const model = typeof body.model === 'string' ? body.model : '', question = String(body.question || '').slice(0, 4000);
   const fail = (status, code, message) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { code, message } })); };
   if (!question.trim()) return fail(400, 'invalid_request', 'No question');
   // the agent runs on OpenCode Go (opencode's own provider): the teacher's model must be one of its models
-  if (!model || /^(or|og):/.test(model)) return fail(400, 'agent_model', `the research agent runs on OpenCode Go models; ${model || 'this model'} is not one. Pick an OpenCode Go model for the teacher.`);
-  const effort = typeof body.effort === 'string' && /^[a-z]+$/.test(body.effort) ? body.effort : '';
+  let list; try { list = await agentModels(); } catch (e) { return fail(502, 'agent_failed', 'could not read the OpenCode Go model list: ' + e.message); }
+  const info = list.find(m => m.id === model);
+  if (!info) return fail(400, 'agent_model', `the research agent runs on OpenCode Go models, and ${model || 'no model'} is not one of them`);
+  const effort = typeof body.effort === 'string' ? body.effort : '';
+  if (effort && !info.efforts.includes(effort)) return fail(400, 'agent_model', `${model} has no reasoning level “${effort}” (it has: ${info.efforts.join(', ') || 'none'})`);
   const args = ['run', '-m', `opencode-go/${model}${effort ? '#' + effort : ''}`, '--agent', 'plan', '--archived', '--format', 'json', PROMPT(question, String(body.context || '').slice(0, 4000))];
   let child;
   try { child = spawn(BIN(), args, { cwd: workDir(), stdio: ['ignore', 'pipe', 'pipe'] }); }
