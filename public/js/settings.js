@@ -381,7 +381,7 @@ const MCP_METHODS = {
     const drawn = [];
     for (const c of touched) {
       if (c.cmd === 'erase' || c.cmd === 'clear' || c.cmd === 'wait') continue;
-      if (c.failed) { errors.push(c.cmd === 'arrow' ? c.failed : `update ${c.id} was not applied: ${c.failed}`); continue; }
+      if (c.failed) { errors.push(c.cmd === 'arrow' ? c.failed : `${c.cmd} ${c.id} was not applied: ${c.failed}`); continue; }
       if (objs.has(c.id)) { if (!drawn.includes(c.id)) drawn.push(c.id); }
       else if (done) errors.push(c.cmd === 'update' || c.cmd === 'move' ? `${c.cmd}: there is no object "${c.id}" on the board` : `${c.id} (${c.cmd}) could not be drawn: check its fields`);
     }

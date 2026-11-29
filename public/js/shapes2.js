@@ -59,7 +59,13 @@ function mergeUpdate(base, fields) {
   if (base.cmd === 'solid' && f.shape && String(f.shape).toLowerCase() !== base.shape) for (const k of ['dims', 'labels', 'shade']) if (!(k in f)) delete out[k];
   if (base.cmd === 'axes') { for (const k of ['x', 'y']) if (Array.isArray(f[k])) { f[k + 'Range'] = f[k]; delete f[k]; } if (f.xRange) delete out.xr; if (f.yRange) delete out.yr; }
   for (const group of UPDATE_REPLACES[base.cmd] || []) if (group.some(k => k in f)) for (const k of group) if (!(k in f)) delete out[k];
-  return Object.assign(out, f);
+  Object.assign(out, f);
+  // an arrow switched between "dir" and two ends: "dir" with a new end drops the other end; two ends drop "dir"
+  if (base.cmd === 'arrow') {
+    if ('dir' in f && f.dir) for (const k of ['from', 'to']) if (!(k in f)) delete out[k];
+    if (!('dir' in f) && ('from' in f || 'to' in f) && out.from && out.to) delete out.dir;
+  }
+  return out;
 }
 const range = v => Array.isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]) && Number(v[1]) > Number(v[0]) ? [num(v[0], 0), num(v[1], 1)] : null;
 

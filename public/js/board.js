@@ -70,7 +70,7 @@ function normalizeShape(t, raw, c = { cmd: t, id: str(raw.id, 40) }) {
       const end = v => Array.isArray(v) ? [num(v[0], 0), num(v[1], 0)] : isAnchor(v) ? (str(v.of, 40) ? { of: str(v.of, 40), side: ANCHOR_SIDES.includes(v.side) ? v.side : 'center', at: num(v.at, 0.5, 0, 1), out: num(v.out, 0, 0, 600) } : null) : str(v, 40);
       c.from = end(raw.from); c.to = end(raw.to);
       // "dir": an arrow out of one drawing ({"from":id,"dir":"up"}) or into it ({"to":id,"dir":"down"}), "len" long
-      c.dir = ARROW_DIRS.includes(raw.dir) ? raw.dir : null; c.len = num(raw.len, 90, 30, 600);
+      c.dir = ARROW_DIRS.includes(raw.dir) ? raw.dir : null; c.len = num(raw.len, 90, 30, 600); c.at = num(raw.at, 0.5, 0, 1);
       if (c.dir) { if (!((typeof c.from === 'string' && c.from && !c.to) || (typeof c.to === 'string' && c.to && !c.from))) { normalizeWhy = '"dir" goes with exactly one end, a drawing\'s id: {"from":"<id>","dir":"up"} points out of it, {"to":"<id>","dir":"down"} points into it'; return null; } }
       else if (!c.from || !c.to) { normalizeWhy = 'an arrow needs "from" and "to" (drawing ids or anchors {"of":id,"side":…}), or one id and "dir"'; return null; }
     }
@@ -306,7 +306,21 @@ function rebuild(id) {
 // all: bent round things it would no longer point where it was meant to, and drawn over them it scribbles on them.
 // Returns why it cannot be drawn, or null.
 const isFreeArrow = c => c.cmd === 'arrow' && (Array.isArray(c.from) || Array.isArray(c.to) || isAnchor(c.from) || isAnchor(c.to) || !!c.dir);
+// A "dir" arrow that would run into something is fitted first: the same direction from a little along its side, then
+// shorter (to 55%, never under 40); the first clear one is kept in the command. Nothing clear: it stays as asked (and
+// is refused). An anchor on an exact spot is never moved.
+function fitDirArrow(c) {
+  if (!c.dir) return;
+  const env = arrowEnv(c), clear = () => !arrowHits(c, c.curve, c.loop, env).length;
+  if (clear()) return;
+  const len = c.len, at = c.at;
+  for (const f of [1, 0.75, 0.55]) for (const a of [at, 0.35, 0.65, 0.2, 0.8]) { c.len = Math.min(len, Math.max(40, Math.round(len * f))); c.at = a; if (clear()) return; }
+  c.len = len; c.at = at;
+}
 function freeArrowBlocked(c) {
+  const g = arrowGeometry(c);
+  if (g && !isLoopArrow(c) && Math.hypot(g[2][0] - g[0][0], g[2][1] - g[0][1]) < 20) return `arrow ${c.id} was not drawn: its ends are under 20 board units apart`;
+  fitDirArrow(c);
   const hit = arrowHits(c); if (!hit.length) return null;
   const on = hit.slice(0, 3).map(h => `${h} (${nameOf(h)})`).join(', ');
   if (Array.isArray(c.from) || Array.isArray(c.to)) return `arrow ${c.id} was not drawn: it would land on ${on} ([x,y] are board units: guessed points miss). Attach it to the drawing instead: {"from":"<id>","dir":"up"} (out of it), {"to":"<id>","dir":"right"} (into it), or an end {"of":"<id>","side":"top"}; inside your own picture use "a" entries of a sketch/parts`;
@@ -392,6 +406,7 @@ async function drawObject(c, run, animate) {
   }
   const o = { cmd: c, g: built.g, bb: measure(built.g), off: [0, 0] };
   objs.set(c.id, o);
+  if (was) rebuildDependents(c.id);   // drawn again under its id: what is attached to it follows
   if (wasHl) refitBraces(wasHl);
   markDrawn(c);
   updateEmpty();
@@ -487,7 +502,8 @@ function setOffset(id, dx, dy) {
 }
 async function moveCmd(c, run, animate) {
   const o = objs.get(c.id); if (!o) return;
-  const a = anchorOf(o.cmd); if (!a) return;
+  const a = anchorOf(o.cmd);
+  if (!a) { if (o.cmd.cmd === 'arrow') c.failed = 'this arrow is attached to its drawing and follows it: move the drawing, or update the arrow\'s "dir", "len", "at" or ends'; return; }
   const dx = c.x != null ? c.x - a[0] : c.dx, dy = c.y != null ? c.y - a[1] : c.dy;
   if (!dx && !dy) return;
   if (animate) {

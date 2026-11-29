@@ -560,8 +560,9 @@ const builders = {
 const DIR_SIDE = { up: 'top', down: 'bottom', left: 'left', right: 'right' }, OPPOSITE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 function arrowEnds(c) {
   if (!c.dir) return [c.from, c.to];
-  if (c.from) { const side = DIR_SIDE[c.dir]; return [{ of: c.from, side, at: 0.5, out: 0 }, { of: c.from, side, at: 0.5, out: c.len }]; }
-  const side = OPPOSITE[DIR_SIDE[c.dir]]; return [{ of: c.to, side, at: 0.5, out: c.len }, { of: c.to, side, at: 0.5, out: 0 }];
+  const at = c.at ?? 0.5;
+  if (c.from) { const side = DIR_SIDE[c.dir]; return [{ of: c.from, side, at, out: 0 }, { of: c.from, side, at, out: c.len }]; }
+  const side = OPPOSITE[DIR_SIDE[c.dir]]; return [{ of: c.to, side, at, out: c.len }, { of: c.to, side, at, out: 0 }];
 }
 function endRef(ref) {
   if (Array.isArray(ref)) return { pt: [num(ref[0], 0), num(ref[1], 0)] };
@@ -655,14 +656,16 @@ function arrowEnv(c) {
   // a free end inside a drawing points into it: the arrow may cross that drawing's outline, but not its writing, except
   // right at that end (an arrow pointing at one word of a formula). into: id → 'from', 'to' or 'both'
   const into = new Map();
+  // an anchor at a drawing's middle points into it, as a point would
+  for (const [e, side] of [[ef, 'from'], [et, 'to']]) if (isAnchor(e) && e.side === 'center') { ends.delete(e.of); into.set(e.of, into.has(e.of) && into.get(e.of) !== side ? 'both' : side); }
   for (const [e, side] of [[ef, 'from'], [et, 'to']]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) into.set(o.cmd.id, into.has(o.cmd.id) && into.get(o.cmd.id) !== side ? 'both' : side); }
   const atEnd = id => ends.has(id) || into.has(id);
   // a highlight on an end, or a brace on nothing but its ends, belongs to them (an arrow into a boxed formula crosses its box)
   const endish = o => atEnd(o.cmd.id) || (o.cmd.cmd === 'highlight' && atEnd(String(o.cmd.target))) || (o.cmd.cmd === 'brace' && (o.cmd.around || []).length > 0 && o.cmd.around.every(atEnd));
   const pad = b => ({ x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m });
   const solid = [...objs.values()].filter(o => (BOXLIKE.has(o.cmd.cmd) || MARKS.has(o.cmd.cmd)) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), endish(o)]);
-  const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !o.cmd.dir && typeof o.cmd.from === 'string' && typeof o.cmd.to === 'string'
-    && ends.has(o.cmd.from) && ends.has(o.cmd.to)).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
+  const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !o.cmd.dir
+    && arrowEnds(o.cmd).every(e => !Array.isArray(e) && ends.has(endId(e)))).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
   // the lines of all other arrows, so a label is never written across one
   const lines = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1])
     .map(([id, g2]) => { const n = Math.ceil(clamp(Math.hypot(g2[2][0] - g2[0][0], g2[2][1] - g2[0][1]) / 8, 20, 200)); return [id, Array.from({ length: n - 1 }, (_, k) => bezierAt(g2, (k + 1) / n))]; });
@@ -682,6 +685,16 @@ function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow
     // inside one drawing: next to either; it still may not cross the drawing's writing between them)
     const nearEnd = into => ((into === 'from' || into === 'both') && t <= 0.2) || ((into === 'to' || into === 'both') && t >= 0.8);
     for (const [id, b, end, into] of env.texts) if (!end && !nearEnd(into) && inside(pt, b)) hit.add(id);
+  }
+  // an arrow drawn as put (fixed ends) may cross another arrow, but not run along it (two forces drawn on one line)
+  // (along: at least 30 units of its path lie within 8 of the other line; a crossing shares far less)
+  if (isFreeArrow(c)) {
+    const L = Math.hypot(geo[2][0] - geo[0][0], geo[2][1] - geo[0][1]), n = Math.max(10, Math.ceil(L / 6));
+    for (const [id, pts] of env.lines) {
+      let near = 0;
+      for (let k = 1; k < n; k++) { const [x, y] = bezierAt(geo, k / n); if (pts.some(q => Math.hypot(q[0] - x, q[1] - y) < 8)) near++; }
+      if (near * L / n >= 30) hit.add(id);
+    }
   }
   const lb = c.label && arrowLabelBox(c.label, geo);
   if (lb) {
