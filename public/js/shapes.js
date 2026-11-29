@@ -526,6 +526,8 @@ const builders = {
     const b = bbOf(t), p = 10;
     if (c.style === 'underline') addStroke(g, parts, roughSeg(b.x - 4, b.y + b.height + 8, b.x + b.width + 4, b.y + b.height + 6, r, 2), c.color, { width: 4 });
     else if (c.style === 'box') addStroke(g, parts, roughRect(b.x - p, b.y - p, b.width + 2 * p, b.height + 2 * p, r), c.color, { width: 3.5 });
+    // a ring round something small; round a big drawing a ring would reach far over its neighbours, so a rounded frame
+    else if (Math.min(b.width, b.height) > 160) addStroke(g, parts, rrPath(b.x - 14, b.y - 14, b.width + 28, b.height + 28, 34), c.color, { width: 3.5 });
     else addStroke(g, parts, roughEllipse(b.x + b.width / 2, b.y + b.height / 2, b.width / 2 + p + clamp(b.width * 0.21, 12, 32), b.height / 2 + p + clamp(b.height * 0.21, 8, 32), r, 1.12), c.color, { width: 3.5 });
   },
 };

@@ -160,6 +160,8 @@ function objLine(o, full = false) {
   if (c.cmd === 'cycle') bits.push('stages ' + c.items.map(i => i.label).join(' → ').slice(0, 90 * n));
   if (c.cmd === 'parts') bits.push(`${c.icon ? 'icon ' + c.icon : 'own drawing'} · parts ${c.parts.map(p => p.label).join(',').slice(0, 90 * n)}`);
   if (c.cmd === 'pie' && c.labels) bits.push('labels ' + c.labels.join(','));
+  if (c.cmd === 'solid') bits.push(`${c.shape}` + (Object.keys(c.labels).length ? ' · ' + Object.entries(c.labels).map(([k, v]) => `${k} ${v}`).join(', ') : ''));
+  if (c.cmd === 'axes3d') bits.push(`x ${c.xr.join('..')} y ${c.yr.join('..')} z ${c.zr.join('..')}` + (c.surface ? ` · ${c.surface}` : '') + ` · ${c.points.length} points, ${c.vectors.length} vectors`);
   if (c.cmd === 'axes') bits.push(`x ${c.xr.join('..')} y ${c.yr.join('..')}` + (c.fn ? ` · fn ${c.fn}` : '') + ` · ${c.points.length} points, ${c.vectors.length} vectors, ${c.lines.length} lines`);
   bits.push(`box x${r(bb.x)} y${r(bb.y)} w${r(bb.width)} h${r(bb.height)}`);
   return bits.filter(Boolean).join(' · ');
@@ -182,6 +184,8 @@ Pictures (pick by the shape of the idea: see PICK THE PICTURE below):
 {"cmd":"venn","id":"vn","sets":["Mammals","Can fly"],"regions":{"A":["dog"],"B":["sparrow"],"AB":["bat"]}}   2-3 overlapping sets: A, B, C = only in that set; AB, AC, BC, ABC = in the overlap
 {"cmd":"pie","id":"pi","values":[55,30,15],"labels":["rent","food","fun"],"highlight":[0]}   shares of a whole ("donut":true for a ring)
 {"cmd":"axes","id":"ax","xRange":[-4,4],"yRange":[-2,6],"fn":"square","fnLabel":"y = x²","points":[{"at":[2,4],"label":"P"}],"vectors":[{"from":[0,0],"to":[3,1],"label":"v"}],"lines":[{"points":[[-4,0],[4,4]],"dash":true}],"xLabel":"x","yLabel":"y"}   a coordinate plane: points, vectors, lines, a curve (fn as in plot); xRange and yRange are required, and everything must lie inside them
+{"cmd":"solid","id":"cy","shape":"cylinder","dims":{"r":3,"h":8},"labels":{"r":"r = 3","h":"h = 8"},"label":"V = πr²h"}   A 3D SOLID drawn like a textbook (hidden edges dashed). shape: cube (dims/labels a) · cuboid (l w h) · pyramid (l w h) · prism (b h l: triangle base, height, length) · cylinder (r h) · cone (r h, label s too) · sphere (r) · hemisphere (r). dims = the true proportions, labels = what each measure is called ("5 cm", "r"); "shade":"top"|"front"|"side"|"base" tints a face (surface area, cross-sections); "turn" (0-70) and "tilt" (10-45) change the view.
+{"cmd":"axes3d","id":"sp","xRange":[0,4],"yRange":[0,4],"zRange":[0,4],"points":[{"at":[3,2,3],"label":"P(3,2,3)"}],"vectors":[{"to":[1,3,2],"label":"v"}],"label":"A point in space"}   3D AXES: x toward the viewer, y right, z up; ranges low ≤ 0 < high, at most 12 wide. points (drawn with dashed drop lines to the floor), vectors (from [0,0,0] or "from"), lines {"from":[x,y,z],"to":[x,y,z]}, "surface": paraboloid (z=x²+y²) | saddle (z=x²−y²) | wave (z=sin x·cos y) | plane (with "coef":[a,b,c] for z=ax+by+c), with "surfaceLabel". Every coordinate must lie in the ranges.
 {"cmd":"tokens","id":"r1","items":["The","cat","sat",""],"color":"#1d6fb8","highlight":[2],"label":"request A","near":{"of":"gpu","side":"below"}}   a row of chips: tokens, words, slots, packets, queue items, array cells ("" = empty slot); "vertical":true for a stack
 {"cmd":"box","id":"b1","x":0,"y":0,"label":"Scheduler","sub":"every step","color":"#1d6fb8","fill":true}   a component
 {"cmd":"circle","id":"c1","label":"x","color":"#2a8a3e","fill":true,"near":{"of":"b1","side":"right"}}
@@ -211,7 +215,7 @@ Colours (dark markers on white): blue #1d6fb8, amber #c48a00, green #2a8a3e, red
 PICK THE PICTURE by the shape of the idea (boxes and arrows are the last resort, used only when nothing below fits):
 - a real thing (an organ, a planet, a factory, a coin, a king) → icon; the list covers science, nature, the body, places, money, transport, everyday things. Not in the list → sketch it yourself, never a labelled box.
 - what something is made of → parts · a process that repeats → cycle · overlap, shared vs unique traits, classifying → venn
-- shares of a whole, composition → pie · amounts compared → bars · positions, functions, slopes, vectors, geometry → axes
+- shares of a whole, composition → pie · amounts compared → bars · positions, functions, slopes, vectors, geometry → axes · 3D shapes, volume, surface area → solid · points, vectors, planes and surfaces in space → axes3d
 - a decision or algorithm → graph with diamond decisions · stages in order → icons joined by arrows · who sends what to whom → sequence
 - what happens when → schedule or timeline · hierarchy → tree · tokens, slots, queues, arrays → tokens · data and computation → matrix, vector
 Use a mix: an answer of more than a few beats uses several different kinds of drawing, chosen for the subject (a history answer looks different from a physics one).
@@ -619,7 +623,7 @@ async function sendQ(q, opts, opened) {
       if (turn.thinking) { body.textContent = '✎ Drawing…'; }
       const follow = messages.concat(
         { role: 'assistant', content: r1.content.slice(0, 6000) || '(no answer)' },
-        { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, sketch, parts, cycle, venn, pie, axes, tokens, arrows, frames, braces, schedule, graph…, whichever fit the idea) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
+        { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, sketch, parts, cycle, venn, pie, axes, solid, axes3d, tokens, arrows, frames, braces, schedule, graph…, whichever fit the idea) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
       drawing = true;
       const r2 = await streamAnswer(follow, { ...opts, followUp: true });
       modelApplied = r2.model || modelApplied;

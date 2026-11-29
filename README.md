@@ -30,7 +30,7 @@ The app sizes its limits to the depth the teacher chose (how much it may draw, a
 
 **Draws first, talks little.** Every idea becomes a picture. Spoken lines are one short sentence each, shown in the chat like captions (at most 6 per answer, about 12 words each). Board text is limited to labels of a few words. The app enforces this: it trims long lines and over-wordy board text, and if an answer comes back with fewer than 4 pictures, it asks the model once to draw it.
 
-**Picks the picture that fits the idea.** The teacher is told to choose the kind of drawing by the shape of the idea (a repeating process → `cycle`, what a thing is made of → `parts`, overlap → `venn`, shares → `pie`, functions → `axes`, decisions → a flowchart), with boxes and arrows as the last resort, and gets example lessons from more than one subject. Once the board has a few drawings, BOARD NOW lists which kinds are on it so the next idea isn't drawn the same way again. A `sketch` or `parts` command that can't be drawn as asked is rejected with the reason, and an icon name not in the library is reported to the MCP teacher, so it can fix it.
+**Picks the picture that fits the idea.** The teacher is told to choose the kind of drawing by the shape of the idea (a repeating process → `cycle`, what a thing is made of → `parts`, overlap → `venn`, shares → `pie`, functions → `axes`, 3D shapes → `solid`, space → `axes3d`, decisions → a flowchart), with boxes and arrows as the last resort, and gets example lessons from more than one subject. Once the board has a few drawings, BOARD NOW lists which kinds are on it so the next idea isn't drawn the same way again. A `sketch` or `parts` command that can't be drawn as asked is rejected with the reason, and an icon name not in the library is reported to the MCP teacher, so it can fix it.
 
 **Drawing tools.** The model describes the structure and the app lays it out neatly:
 
@@ -43,6 +43,8 @@ The app sizes its limits to the depth the teacher chose (how much it may draw, a
 | `venn` | two or three overlapping sets with the members of each region |
 | `pie` | shares of a whole (or a donut) |
 | `axes` | a coordinate plane with points, vectors, lines and a curve |
+| `solid` | a 3D cube, cuboid, pyramid, prism, cylinder, cone, sphere or hemisphere drawn like a textbook (hidden edges dashed), measures labelled, a face shaded |
+| `axes3d` | x, y, z axes over a floor grid with points (dashed drop lines), vectors, lines and a surface (paraboloid, saddle, wave, plane) |
 | `tokens` | a row (or stack) of chips: tokens, words, slots, queues, array cells |
 | `sequence` | who sends what to whom, in order: protocols, API calls, requests |
 | `schedule` | lanes against time steps: batching, CPU scheduling, pipelines |

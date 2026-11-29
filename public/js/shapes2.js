@@ -55,6 +55,8 @@ const pair = v => Array.isArray(v) && v.length >= 2 && finite(v[0]) && finite(v[
 const UPDATE_REPLACES = { parts: [['icon', 'name', 'shapes']], cycle: [['items', 'steps']] };
 function mergeUpdate(base, fields) {
   const f = { ...fields }, out = { ...base };
+  // a solid that changes shape starts from that shape's own measures (a cube's "a" means nothing to a cone)
+  if (base.cmd === 'solid' && f.shape && String(f.shape).toLowerCase() !== base.shape) for (const k of ['dims', 'labels', 'shade']) if (!(k in f)) delete out[k];
   if (base.cmd === 'axes') { for (const k of ['x', 'y']) if (Array.isArray(f[k])) { f[k + 'Range'] = f[k]; delete f[k]; } if (f.xRange) delete out.xr; if (f.yRange) delete out.yr; }
   for (const group of UPDATE_REPLACES[base.cmd] || []) if (group.some(k => k in f)) for (const k of group) if (!(k in f)) delete out[k];
   return Object.assign(out, f);
