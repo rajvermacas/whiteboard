@@ -730,6 +730,10 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     if (line.startsWith('{') || line.startsWith('[')) {
       let obj = tryParse(line);
       if (obj === undefined) {
+        // several objects on one line (the model left out the line breaks, or wrote them as a literal \n) with one of
+        // them broken: each object is read on its own, so only the broken one is lost, not the whole answer
+        const parts = line.split(/(?<=\})\s*(?:,|\\n)?\s*(?=\{\s*"(?:say|cmd|plan|type|op|next|topics)"\s*:)/);
+        if (parts.length > 1) { jsonBuf = null; parts.forEach(handleLine); return; }
         if (depthOf(line) > 0 && line.length < 8000) { jsonBuf = line; return; }  // continues on the next line
         dlog('dropped unparsable line', line.slice(0, 160)); jsonBuf = null; return;
       }
