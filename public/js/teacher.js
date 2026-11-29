@@ -605,7 +605,7 @@ async function sendQ(q, opts, opened) {
     try { r1 = await streamAnswer(messages, first); }
     catch (e) {
       if (myAbort.signal.aborted || turn.cmds) throw e;
-      if (e.code === 'empty') r1 = await streamAnswer(messages, first);
+      if (e.code === 'empty' || e.code === 'no_lines') { dlog('retrying once: the answer was', e.code === 'empty' ? 'empty' : 'unusable'); r1 = await streamAnswer(messages, first); }
       else if (e.code === 'thinking_budget' && lowerEffort(model, effort)) {
         // it thought until the token limit without answering: try once more with the lowest reasoning level
         const low = lowerEffort(model, effort);
@@ -635,7 +635,7 @@ async function sendQ(q, opts, opened) {
     // Safari aborts the fetch as the page goes away: not an error, not a Stop (base.js). If the page stays after all, it was a cut
     if (unloading) { await afterUnload(); if (err.name !== 'AbortError' && !myAbort.signal.aborted) err = Object.assign(new Error(''), { code: 'cut_off' }); }
     failed = true;
-    if (turn.held) { dropHeld(turn); if (err.name === 'AbortError' || myAbort.signal.aborted) return; }
+    if (turn.held && (err.name === 'AbortError' || myAbort.signal.aborted)) { dropHeld(turn, 'stopped'); return; }
     if (err.name === 'AbortError' || myAbort.signal.aborted) { if (steering) am.interrupted = true; if (turn.thinking) { body.classList.remove('thinking'); body.textContent = '(stopped)'; turn.thinking = false; } }
     else {
       const code = err.code || 'network';
@@ -646,10 +646,12 @@ async function sendQ(q, opts, opened) {
         : code === 'not_granted' ? `The API key was rejected (${err.message}). Check ${keyNameFor(model)} in .env (just the key, nothing before it) and restart the server.`
         : code === 'no_api_key' ? `No API key on the server. Put ${keyNameFor(model)} in .env and restart.`
         : code === 'empty' ? `${modelName(model)} returned an empty answer. Try again, or pick another model.`
+        : code === 'no_lines' ? `${modelName(model)}'s answer (tried twice) had nothing the board can say or draw${err.message ? `: it began “${err.message}”` : ''}. Ask again, or pick another model.`
         : code === 'cut_off' ? `${modelName(model)}'s ${drawing ? 'drawing' : 'answer'} stopped midway (the connection ended early). What arrived is shown; ask again to get the rest.`
         : code === 'stalled' ? `${modelName(model)} stopped responding mid-answer. What arrived is shown; ask again or pick another model.`
         : code === 'network' || err instanceof TypeError ? 'Cannot reach the local server. Is `npm start` still running?'
         : `Something went wrong (${code})${err.message ? ': ' + err.message : ''}`;
+      if (turn.held) dropHeld(turn, code === 'no_lines' ? 'the answer had nothing to say or draw' : 'failed: ' + code);
       const em = { role: 'error', text }; chat.push(em); bubble(em);
     }
   } finally {
@@ -658,7 +660,7 @@ async function sendQ(q, opts, opened) {
     if (!failed && !myAbort.signal.aborted) showHeld(true);   // still waiting its turn: the final time and tokens stay
     if (turn.counted) activeStreams = Math.max(0, activeStreams - 1);
     streaming = activeStreams > 0; turn.streamDone = true;
-    if (turn.held) { if (failed || !turn.held.length) dropHeld(turn); else requestRelease(turn); }
+    if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();
     const finalize = (final) => {
@@ -681,7 +683,7 @@ async function sendQ(q, opts, opened) {
 
 // One streamed Chat Completions call. Say lines and board commands are queued as each line completes.
 async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false }) {
-  let content = '', partial = '', jsonBuf = null, strays = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
+  let content = '', partial = '', jsonBuf = null, strays = 0, used = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
   let usage = null, firstT = 0;   // the provider's token count (last chunk) and when the reply started arriving
   // brace depth outside strings: >0 means the JSON object continues on the next line
   const depthOf = t => { let d = 0, q = false, esc = false; for (const ch of t) { if (esc) { esc = false; continue; } if (ch === '\\') { esc = true; continue; } if (ch === '"') q = !q; else if (!q) { if (ch === '{' || ch === '[') d++; else if (ch === '}' || ch === ']') d--; } } return d; };
@@ -705,6 +707,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     enqueue(b.say); b.cmds.forEach(enqueue);
   };
   const put = item => {
+    used++;
     if (item.say != null) {
       if (turn) turn.saidLines = (turn.saidLines || 0) + 1;
       flushBeat();
@@ -817,6 +820,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   }
   if (partial.trim()) handleLine(partial);
   if (jsonBuf) { const b = jsonBuf; jsonBuf = null; try { handleLine(b); } catch {} }
+  if (jsonBuf) { dlog('dropped unparsable line at the end of the answer', jsonBuf.slice(0, 160)); jsonBuf = null; }
   } finally { if (signal && signal.aborted) { if (beat) clearTimeout(beat.timer); beat = null; if (turn) turn.beat = null; } else flushBeat(); }
   if (!content.trim()) {
     throw Object.assign(new Error(''), { code: reasoned && finish === 'length' ? 'thinking_budget' : !finish && !ended ? 'cut_off' : 'empty' });
@@ -831,5 +835,11 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   }
   // a clean EOF with neither a finish reason nor [DONE] is a cut-off connection, not a finished answer (the lines that arrived are already queued)
   if (!finish && !ended) { dlog('stream cut off: ended without a finish reason or [DONE]'); throw Object.assign(new Error(''), { code: 'cut_off' }); }
+  // text came back but not one line of it could be said or drawn (no JSON say/cmd line, a broken object, or something
+  // else entirely): an error, never an answer that quietly shows nothing (the drawing follow-up may add only a little)
+  if (!used && !followUp && !(signal && signal.aborted)) {
+    dlog('nothing usable in the answer:', content.length, 'chars, starts', JSON.stringify(content.trim().slice(0, 300)));
+    throw Object.assign(new Error(content.trim().slice(0, 120)), { code: 'no_lines' });
+  }
   return { content, model: modelApplied };
 }

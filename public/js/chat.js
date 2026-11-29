@@ -382,12 +382,12 @@ function releaseHeld(t, idle = false) {
   items.forEach(enqueue);
   saveSoon(); updateSendBtn(); kickHeads();
 }
-function dropHeld(t) {
+function dropHeld(t, why = 'stopped') {
   if (!pendingHeld.has(t)) return;
-  dlog('background answer dropped:', lab(t)); t.dropped = true; if (waitingFor === t) waitingFor = null;
+  dlog('background answer dropped:', lab(t), '·', why); t.dropped = true; if (waitingFor === t) waitingFor = null;
   pendingHeld.delete(t); t.held = null; renderPendingPill(); updateSendBtn(); kickHeads();   // the next in its queue may go now
   if (t.pulse) { t.pulse.remove(); t.pulse = null; }
-  if (t.heldUser) { t.heldUser.el.classList.remove('pending'); t.heldUser.wait.textContent = '✕ not opened (stopped or failed)'; }
+  if (t.heldUser) { t.heldUser.el.classList.remove('pending'); t.heldUser.wait.textContent = `✕ not opened (${why})`; }
 }
 function renderPendingPill() {
   renderTreeSoon();
