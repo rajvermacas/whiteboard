@@ -3,8 +3,8 @@
 // on OpenCode Go, thinking off) rewrites it in mixed script: Hindi words in Devanagari, English words as written
 // ("हवा नीचे जाती है"). The chat keeps the line as written; only the voice gets this. A Hindi word the model leaves in
 // Roman is then changed by hinglish.js's word list (it touches only Roman words). If the call fails, is slow, or comes
-// back as a different sentence, the line fails (no voice for it, and the reason in the server log): it is never
-// voiced from the Roman text instead.
+// back as a different sentence, it is asked once more; if that fails too, the line fails (no voice for it, and the
+// reason in the server log): it is never voiced from the Roman text instead.
 const { toDevanagari, isHindiWord } = require('./hinglish');
 
 const TIMEOUT_MS = 8000;
@@ -23,11 +23,10 @@ function makeVoiceScript(upstreamFor, hasKey) {
   let running = 0; const waiting = [];
   const slot = () => running < AT_ONCE ? (running++, Promise.resolve()) : new Promise(r => waiting.push(r)).then(() => { running++; });
   const free = () => { running--; const next = waiting.shift(); if (next) next(); };
-  async function convert(line) {
-    if (!hasKey()) throw new Error('the Hinglish voice needs OPENCODE_API_KEY in .env (it rewrites each line with ' + model + ' on OpenCode Go)');
-    await slot();
+  // one call to the model; throws with the reason (timeout, HTTP error, cut off, or an answer that is not the line)
+  async function ask(line, temperature) {
     const up = upstreamFor(model, 'wbt-voice-script');
-    const body = { model, stream: false, temperature: 0, max_tokens: 2000, reasoning_effort: 'none',
+    const body = { model, stream: false, temperature, max_tokens: 2000, reasoning_effort: 'none',
       messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: line }] };
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
     try {
@@ -39,10 +38,23 @@ function makeVoiceScript(upstreamFor, hasKey) {
       try { check(line, out); } catch (e) { e.message += ' · answer: ' + JSON.stringify(out.slice(0, 160)); throw e; }
       return toDevanagari(out);
     } catch (e) {
-      const err = new Error('could not prepare the Hinglish line for the voice: ' + (ac.signal.aborted ? `no answer from ${model} in ${TIMEOUT_MS / 1000}s` : e.message || e));
+      throw new Error(ac.signal.aborted ? `no answer from ${model} in ${TIMEOUT_MS / 1000}s` : e.message || String(e));
+    } finally { clearTimeout(timer); }
+  }
+  // fail fast with one retry: the same call again (sampled a little differently, so a rejected answer is not simply
+  // repeated); if that fails too, the line fails. Nothing else ever stands in for the model's rewrite.
+  async function convert(line) {
+    if (!hasKey()) throw new Error('the Hinglish voice needs OPENCODE_API_KEY in .env (it rewrites each line with ' + model + ' on OpenCode Go)');
+    await slot();
+    try {
+      try { return await ask(line, 0); }
+      catch (e) { console.warn('  Voice: retrying the Hinglish rewrite:', e.message, '·', JSON.stringify(line.slice(0, 80))); }
+      return await ask(line, 0.3);
+    } catch (e) {
+      const err = new Error('could not prepare the Hinglish line for the voice (tried twice): ' + e.message);
       console.warn('  Voice:', err.message, '·', JSON.stringify(line.slice(0, 80)));
       throw err;
-    } finally { clearTimeout(timer); free(); }
+    } finally { free(); }
   }
   return function voiceScript(line) {
     let e = cache.get(line);
