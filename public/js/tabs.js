@@ -26,9 +26,10 @@ function withTab(id, fn) {
   const back = tabs.get(activeTab); stashActive(); loadTab(tabs.get(id));
   try { return fn(); } finally { stashActive(); loadTab(back); }
 }
-// the tab a drawing opens into: the one it already has, or a new one (not switched to)
+// the tab a drawing opens into: the one it already has, or a new one (not switched to). obj null: a tab asked for
+// in a question ("explain it in a new tab") with no drawing picked: always a new one, opened from that board
 function tabFor(fromTab, obj, title) {
-  const had = [...tabs.values()].find(t => t.from && t.from.tab === fromTab && t.from.obj === obj);
+  const had = obj != null && [...tabs.values()].find(t => t.from && t.from.tab === fromTab && t.from.obj === obj);
   if (had) return had;
   const layer = document.createElementNS(NS, 'g'); layer.setAttribute('class', 'objLayer');
   svg.insertBefore(layer, layerOv); showLayer(layer, false);
@@ -108,7 +109,7 @@ function renderTabs() {
   for (const [t, d] of tabTree()) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'tab' + (t.id === activeTab ? ' on' : '');
     b.textContent = (d ? '›'.repeat(d) + ' ' : '') + t.title;
-    b.title = t.id === TAB_MAIN ? 'The main board' : `Opened from “${nameIn(t.from.tab, t.from.obj)}” on ${tabTitle(t.from.tab) || 'Main'}`;
+    b.title = t.id === TAB_MAIN ? 'The main board' : t.from.obj == null ? `Opened for a question asked on ${tabTitle(t.from.tab) || 'Main'}` : `Opened from “${nameIn(t.from.tab, t.from.obj)}” on ${tabTitle(t.from.tab) || 'Main'}`;
     b.onclick = () => switchTab(t.id);
     const row = document.createElement('span'); row.className = 'tabRow'; row.appendChild(b);
     if (t.id !== TAB_MAIN) {
@@ -170,6 +171,25 @@ function tabTarget(newTab, ids) {
   return { tab: t.id, note, about: got.names };
 }
 
+// The teacher decided this answer belongs on its own board (its first line was {"tab":"title"}: the learner asked for a
+// new tab, in whatever words). A new tab is opened from the board the question was asked on, and every line of the
+// answer goes there (runQueue switches to it, as for a double-click). Only before the answer has drawn anything.
+function openAskedTab(turn, title) {
+  if (MCP_MODE || !turn || turn.cmds || turn.askedTab || !title) return false;
+  if (turn.tab && tabs.has(turn.tab) && tabs.get(turn.tab).from && turn.ownTab) return false;   // already on its own board
+  turn.askedTab = true;
+  const fromTab = turn.tab && tabs.has(turn.tab) ? turn.tab : activeTab;
+  const t = tabFor(fromTab, null, title);
+  turn.tab = t.id;
+  dlog('tab: the teacher opens a new tab for', lab(turn), JSON.stringify(t.title));
+  for (const m of [turn.msg, turn.userMsg].filter(Boolean)) { m.tab = t.id; m.tabTitle = t.title; }
+  // the tag on the question and on the answer (the answer's bubble may not be in the chat yet: a side answer)
+  const tag = el => { if (!el || el.querySelector('.tabTag')) return; const x = document.createElement('button'); x.type = 'button'; x.className = 'tabTag'; x.textContent = '↗ ' + t.title; x.title = 'Show this tab'; x.onclick = () => switchTab(t.id); el.appendChild(x); };
+  tag(turn.el); tag(turn.heldUser && turn.heldUser.el); if (!turn.heldUser) tag(turn.userEl);
+  saveSoon();
+  return true;
+}
+
 // ---- saving and loading ----
 function tabData(t) {
   const act = t.id === activeTab;
@@ -196,7 +216,7 @@ function restoreTabs(saved, active) {
     const layer = document.createElementNS(NS, 'g'); layer.setAttribute('class', 'objLayer');
     svg.insertBefore(layer, layerOv); showLayer(layer, false);
     const cam = s.camera && Number.isFinite(s.camera.scale) ? { x: num(s.camera.x, 0), y: num(s.camera.y, 0), scale: clamp(s.camera.scale, 0.05, 12) } : { x: -60, y: -60, scale: defaultScale() };
-    const t = { id: s.id, title: clip(s.title || 'Drawing', 40), parent: s.parent, from: { tab: String(s.from.tab), obj: String(s.from.obj) }, objs: new Map(), layer, camera: cam, steps: Array.isArray(s.steps) ? s.steps : [] };
+    const t = { id: s.id, title: clip(s.title || 'Drawing', 40), parent: s.parent, from: { tab: String(s.from.tab), obj: s.from.obj == null ? null : String(s.from.obj) }, objs: new Map(), layer, camera: cam, steps: Array.isArray(s.steps) ? s.steps : [] };
     tabs.set(t.id, t);
     withTab(t.id, () => {
       for (const raw of s.objs || []) {
