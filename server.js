@@ -250,6 +250,7 @@ async function handleChat(req, res) {
   res.on('close', () => ac.abort());   // browser pressed Stop / closed tab
 
   // links in the learner's last message: read them (cached) and add what they say as clearly marked, untrusted context
+  payload.messages.own = ownOf(body);   // not sent upstream: JSON.stringify leaves array properties out
   await addLinkContext(payload.messages);
   if (ac.signal.aborted) return;
 
@@ -307,26 +308,40 @@ const searchOn = () => links.enabled() && !/^(0|off|false|no)$/i.test(process.en
 // not theirs, so a link or a word in them never decides a web search or a link to read
 const APP_BLOCK = /^\s*(?:LEARNING HISTORY[\s\S]*?END OF LEARNING HISTORY|AGENT RESEARCH[\s\S]*?END OF AGENT RESEARCH|BOARD NOW[\s\S]*?END OF BOARD NOW)\s*/;
 function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.replace(APP_BLOCK, ''); } while (t !== was); return t; }
-const lastUserText = msgs => { for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
+// msgs.own: the learner's words as the browser sent them, apart from everything the app puts around them (BOARD NOW,
+// LEARNING HISTORY, AGENT RESEARCH, the notes on a side question or a drawing it opened); callers that send no own
+// words (opencode / MCP) have no such blocks, and ownWords only takes off the ones it knows
+const ownOf = body => typeof body.own === 'string' && body.own.trim() ? body.own.slice(0, 8000) : null;
+const lastUserText = msgs => { if (msgs.own != null) return msgs.own; for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
 const today = () => new Date().toISOString().slice(0, 10);
-const PLANNER = () => `You decide whether to run a web search before a teacher answers a learner. Today is ${today()}. Most questions do not need one: search only when a good answer needs current or latest information that may be newer than your training or may have changed since:
+const PLANNER = () => `You read a learner's latest message before a whiteboard teacher answers it, and decide two things.
+
+1. SEARCH: whether to run a web search first. Today is ${today()}. Most questions do not need one: search only when a good answer needs current or latest information that may be newer than your training or may have changed since:
 - the latest, newest, current or recent state of something: news, releases, versions, prices, availability, benchmarks, leaderboards, rankings, who leads or owns what
 - events, announcements or products from about the last two years (${new Date().getFullYear() - 1}-${new Date().getFullYear()}), or anything you have not heard of
 - facts about a specific product, model, library, API or company that change between versions (defaults, limits, flags, pricing, specs), when the question depends on them being up to date
 - the learner asks to look something up or check the web
 Do not search for concepts, fundamentals, how established things work (attention, transformers, hash maps, TCP, the chain rule, how React hooks work), history that is settled, arithmetic, small talk, or questions about the drawing on the board, even when they name a well-known thing. If you are unsure whether newer information matters, search.
-Reply with JSON only, no other text: {"search": true or false, "queries": ["1 or 2 short web search queries in English"]}`;
-// fallback when the planner can't answer: the same idea as keyword rules
-function searchHint(text) {
-  const t = String(text || '');
-  if (/^open up “/i.test(t)) return false;   // opening up a drawing on the board
-  return /\b(latest|newest|most recent|recently|current(ly)?|today|right now|this (year|month|week)|news|just (released|announced|launched)|new (version|release|model)|price|pricing|benchmark|leaderboard|look (it )?up|search (the web|online|for)|20[2-9]\d)\b/i.test(t);
-}
+2. TAB: whether the learner wants this answer shown on a separate board (a new tab of the whiteboard). Words about WHERE to show the answer mean yes, in any wording or language: "explain it in a new tab", "do it in another tab", "show this on a fresh board", "naye tab mein samjhao", "alag board par". They mean yes even when the topic itself is about tabs, windows or apps ("what is the host window, explain it in a new tab"). A question whose subject is tabs, with no wish about where to show the answer ("how does a browser open a new tab?", "why does each tab get its own process?"), is no. When the message asks to explain or show something and names a new tab or board but you cannot tell which it is, it is yes. For yes, give a 2-4 word title for the tab (the subject, not the word "tab"); for no, give "". The tab decision never changes the search decision, and the search queries are about the subject only (never about opening tabs).
+
+Reply with JSON only, no other text: {"search": true or false, "queries": ["1 or 2 short web search queries in English"], "tab": "" or "<title>"}`;
+// how long one planner call may take (a reasoning model under load needs more than a few seconds)
+const PLANNER_MS = () => Number(process.env.PLANNER_TIMEOUT_MS) || 15000;
+// the planner: one call, asked once more if it fails; then the question fails with the reason (no rules stand in)
 async function planSearch(msgs, model, session, signal) {
+  try { return await planOnce(msgs, model, session, signal); }
+  catch (e) {
+    if (signal && signal.aborted) throw e;
+    console.warn('  Planner: retrying:', e.message || e);
+    try { return await planOnce(msgs, model, session, signal); }
+    catch (e2) { if (signal && signal.aborted) throw e2; throw new Error('the question planner failed twice: ' + (e2.message || e2)); }
+  }
+}
+async function planOnce(msgs, model, session, signal) {
   const q = lastUserText(msgs).slice(0, 2000);
   const recent = msgs.filter(m => m.role !== 'system').slice(-5, -1).map(m => `${m.role}: ${textOf(m.content).slice(0, 400)}`).join('\n');
   const ac = new AbortController(); const stop = () => ac.abort(); signal && signal.addEventListener('abort', stop);
-  const timer = setTimeout(stop, 6000);
+  const timer = setTimeout(stop, PLANNER_MS());
   try {
     const prefix = isOG(model) ? OG_PREFIX : isOR(model) ? OR_PREFIX : '';
     const up = upstreamFor(model, session + '-search');
@@ -339,11 +354,10 @@ async function planSearch(msgs, model, session, signal) {
     const m = txt.match(/\{[\s\S]*\}/); if (!m) throw new Error('planner gave no JSON');
     const d = JSON.parse(m[0]);
     const queries = (Array.isArray(d.queries) ? d.queries : []).map(x => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 2);
-    return { search: !!d.search && queries.length > 0, queries, via: 'planner' };
+    if (typeof d.search !== 'boolean') throw new Error('planner gave no search decision');
+    return { search: d.search && queries.length > 0, queries, tab: typeof d.tab === 'string' ? d.tab.trim().slice(0, 40) : '', via: 'planner' };
   } catch (e) {
-    if (signal && signal.aborted) throw e;
-    const yes = searchHint(q);
-    return { search: yes, queries: yes ? [q.replace(/\s+/g, ' ').slice(0, 200)] : [], via: 'rules (' + (e.message || e) + ')' };
+    throw ac.signal.aborted && !(signal && signal.aborted) ? new Error(`no answer in ${PLANNER_MS() / 1000}s`) : e;
   } finally { clearTimeout(timer); signal && signal.removeEventListener('abort', stop); }
 }
 // cached per question so /api/search (which shows progress) and /api/chat do the work once
@@ -389,20 +403,23 @@ async function handleSearch(req, res) {
   let body;
   try { body = JSON.parse(await readBody(req, 2_000_000)); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request', message: 'Bad JSON' } }); }
   const msgs = (Array.isArray(body.messages) ? body.messages.slice(-12) : []).map(m => ({ role: m.role, content: textOf(m.content) }));
+  msgs.own = ownOf(body);
   const model = typeof body.model === 'string' && body.model ? body.model : DEFAULT_MODEL;
-  if (!searchOn() || !msgs.length || links.findURLs(lastUserText(msgs)).length) return sendJSON(res, 200, { enabled: searchOn(), search: false, queries: [] });
+  if (!msgs.length) return sendJSON(res, 400, { error: { code: 'invalid_request', message: 'No messages' } });
+  const mayRun = searchOn() && !links.findURLs(lastUserText(msgs)).length;   // a link is read instead (addLinkContext)
   const ac = new AbortController(); res.on('close', () => { if (!res.writableEnded) ac.abort(); });
   try {
     if (body.step === 'plan') {
       const key = searchKey(msgs), hit = searchCache.get(key);
-      const plan = hit && Date.now() - hit.at < 10 * 60_000 ? hit.plan : await planSearch(msgs, model, String(body.session || ''), ac.signal);
+      const got = hit && Date.now() - hit.at < 10 * 60_000 ? hit.plan : await planSearch(msgs, model, String(body.session || ''), ac.signal);
+      const plan = mayRun ? got : { ...got, search: false, queries: [] };
       if (!hit) searchCache.set(key, { at: Date.now(), plan, found: [], block: '', done: !plan.search });
-      return sendJSON(res, 200, { enabled: true, ...plan });
+      return sendJSON(res, 200, { enabled: searchOn(), ...plan });
     }
-    const hit = searchCache.get(searchKey(msgs));
+    if (!mayRun) return sendJSON(res, 200, { enabled: searchOn(), search: false, queries: [] });
     const e = await searchFor(msgs, model, String(body.session || ''), ac.signal);
     sendJSON(res, 200, { enabled: true, ...e.plan, results: e.found.map(f => ({ q: f.q, engine: f.engine, error: f.error, hits: f.results.map(r => ({ title: r.title, url: r.url })) })) });
-  } catch (err) { if (!ac.signal.aborted) sendJSON(res, 200, { enabled: true, search: false, queries: [], error: String(err.message || err) }); }
+  } catch (err) { if (!ac.signal.aborted) sendJSON(res, 502, { error: { code: 'planner_failed', message: String(err.message || err) } }); }
 }
 
 // ---------- link context ----------
@@ -410,7 +427,7 @@ const textOf = c => Array.isArray(c) ? c.filter(p => p.type === 'text').map(p =>
 async function addLinkContext(msgs) {
   if (!links.enabled()) return;
   let i = msgs.length - 1; while (i >= 0 && msgs[i].role !== 'user') i--;
-  const own = i < 0 ? '' : ownWords(textOf(msgs[i].content));
+  const own = i < 0 ? '' : msgs.own != null ? msgs.own : ownWords(textOf(msgs[i].content));
   if (i < 0 || !links.findURLs(own).length) return;
   let block = '';
   try { block = links.contextBlock(await links.readLinks(own)); } catch (e) { console.warn('link context failed:', e.message); }

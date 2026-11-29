@@ -27,7 +27,7 @@ const beatOut = (t, got) => {
 function turnOut(t) {
   const done = t.streamDone || t.answered, got = done ? [] : lastLines(t.got, 12000);
   return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, streamDone: !!(t.streamDone || t.answered),
-    parent: t.parentTurn ? t.parentTurn.key : null, kind: t.kind || null, tparent: t.parent ? t.parent.key : null, seq: t.seq || 0, got, text: String(t.text || '').slice(-6000), drew: [...(t.drew || [])].slice(-200), depth: t.depth || null };
+    parent: t.parentTurn ? t.parentTurn.key : null, kind: t.kind || null, tparent: t.parent ? t.parent.key : null, seq: t.seq || 0, askedTab: !!t.askedTab, ownTab: !!t.ownTab, played: !!(t.played || (t.drew && t.drew.size)), got, text: String(t.text || '').slice(-6000), drew: [...(t.drew || [])].slice(-200), depth: t.depth || null };
 }
 function inflightSnapshot() {
   if (!lesson || MCP_MODE) return null;
@@ -77,7 +77,7 @@ function inflightDrop(session) {
 function turnIn(s, msg) {
   if (msg && s.text && s.text.trim().length > String(msg.text || '').length) msg.text = s.text.trim();
   return { msg: msg || { role: 'assistant', text: '', drew: [], meta: '', key: s.key }, q: s.q, ask: s.ask || s.q, tab: tabs.has(s.tab) ? s.tab : TAB_MAIN,
-    intro: s.intro || null, aside: !!s.aside, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0,
+    intro: s.intro || null, aside: !!s.aside, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
     key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, savedBeat: Array.isArray(s.beat) ? s.beat : [] };
 }
 // the saved beat goes after the saved queue: the lines the continuation brings in come after it

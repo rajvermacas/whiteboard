@@ -171,11 +171,11 @@ function tabTarget(newTab, ids) {
   return { tab: t.id, note, about: got.names };
 }
 
-// The teacher decided this answer belongs on its own board (the "tab" of its plan, the first line of every answer, is a
-// title: the learner asked for a new tab, in whatever words). A new tab is opened from the board the question was asked on, and every line of the
+// The planner decided this answer belongs on its own board (the learner asked for a new tab, in whatever words: its
+// "tab" is a title; searchFirst in teacher.js). A new tab is opened from the board the question was asked on, and every line of the
 // answer goes there (runQueue switches to it, as for a double-click). Only before the answer has drawn anything.
 function openAskedTab(turn, title) {
-  if (MCP_MODE || !turn || turn.cmds || turn.askedTab || !title) return false;
+  if (MCP_MODE || !turn || turn.played || turn.askedTab || !title) return false;   // played: a line of it is already on screen
   if (turn.tab && tabs.has(turn.tab) && tabs.get(turn.tab).from && turn.ownTab) return false;   // already on its own board
   turn.askedTab = true;
   const fromTab = turn.tab && tabs.has(turn.tab) ? turn.tab : activeTab;
