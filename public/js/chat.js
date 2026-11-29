@@ -213,7 +213,7 @@ function updateSendBtn() {
   renderPendingPill();
   tip($('#steerBtn'), `Steer (${STEER_KEY})`);
   tip(sendBtn, teaching || (p && !scrub) ? 'Send as a side question (↵)' : 'Send (↵)');
-  if (!(inkSinceAsk.size && !penMode)) input.placeholder = 'Ask about…';
+  if (!(inkSinceAsk.size && !penMode)) input.placeholder = askPlaceholder();
 }
 $('#stopBtn').onclick = () => { dlog('user: ■ stop'); stopAll(true, 'stop button'); };
 // icon buttons: the label shows on hover (and is what screen readers read)
@@ -384,12 +384,26 @@ function releaseHeld(t, idle = false) {
 }
 // the learner cancels a question still waiting to come in (a side question, a double-click, a popup's "draw it"):
 // its request is stopped and the answer never plays; a tab opened just for it, still empty, goes too
+// the chat box's hint: what the next question does
+const askPlaceholder = () => typeof agentArmed !== 'undefined' && agentArmed ? 'Ask, and the agent researches it first…' : 'Ask about…';
+// ✕ Cancel under a question still waiting to come in (sendQ, and restoreInflight after a reload)
+function cancelButton(t, ub) {
+  const cx = document.createElement('button'); cx.type = 'button'; cx.className = 'cancelAsk'; cx.textContent = '✕ Cancel';
+  cx.title = 'Cancel this question: its answer is stopped and never plays'; cx.onclick = e => { e.stopPropagation(); cancelHeld(t); };
+  ub.appendChild(cx); return cx;
+}
+// a tab removed while the turn still names it: the turn and its messages go back to the board it was opened from
+function forgetTab(t) {
+  const back = t.tabFrom || TAB_MAIN;
+  t.tab = back; for (const m of [t.msg, t.userMsg, t.heldUser && t.heldUser.msg].filter(Boolean)) { if (back === TAB_MAIN) { delete m.tab; delete m.tabTitle; } else { m.tab = back; m.tabTitle = tabTitle(back); } }
+  for (const el of [t.el, t.userEl, t.heldUser && t.heldUser.el].filter(Boolean)) el.querySelectorAll('.tabTag').forEach(x => x.remove());
+}
 function cancelHeld(t) {
   if (!pendingHeld.has(t)) return;
   dlog('user: cancelled', lab(t), t.streamDone ? '(its answer was ready)' : t.ready ? '(its answer was arriving)' : '(before its answer started)');
   t.cancelled = true; dropHeld(t, 'cancelled');
   if (t.abort && !t.streamDone) t.abort.abort();
-  if (t.tab) dropEmptyTab(t.tab);
+  if (t.tab && dropEmptyTab(t.tab)) forgetTab(t);
   saveSoon();
 }
 function dropHeld(t, why = 'stopped') {
@@ -591,7 +605,9 @@ $('#composer').addEventListener('submit', e => {
   input.value = ''; fitInput();
   const mode = submitMode; submitMode = 'fork';
   const images = takeImages();
-  ask(q, mode, images.length ? { images } : {});
+  const extra = images.length ? { images } : {};
+  if (takeAgent()) extra.agent = true;   // 🤖 Agent was on: this question is researched first
+  ask(q, mode, extra);
   // once a message is sent the keys go to the board, so Space right after plays/pauses instead of typing a space
   input.blur(); focusBoard();
 });
@@ -617,7 +633,6 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
-  if (takeAgent()) extra = { ...extra, agent: true };   // 🤖 Agent was on: this question is researched first
   const r = askRoute(mode);
   dlog('user: asks', JSON.stringify(clip(q, 60)), '· key:', mode, '· state:', r.state, '· route:', r.how + (r.back ? ' (back to live)' : ''), '· live:', lab(liveTurn));
   // looking back: go back to the live board and pick the set-aside answer up where it was (still paused if it was

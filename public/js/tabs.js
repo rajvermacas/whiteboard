@@ -180,7 +180,7 @@ function openAskedTab(turn, title) {
   turn.askedTab = true;
   const fromTab = turn.tab && tabs.has(turn.tab) ? turn.tab : activeTab;
   const t = tabFor(fromTab, null, title);
-  turn.tab = t.id;
+  turn.tabFrom = fromTab; turn.tab = t.id;
   dlog('tab: the teacher opens a new tab for', lab(turn), JSON.stringify(t.title));
   for (const m of [turn.msg, turn.userMsg].filter(Boolean)) { m.tab = t.id; m.tabTitle = t.title; }
   // the tag on the question and on the answer (the answer's bubble may not be in the chat yet: a side answer)
@@ -193,12 +193,13 @@ function openAskedTab(turn, title) {
 // a tab opened for an answer that was cancelled before it drew anything: removed (nothing is lost, nothing asks)
 function dropEmptyTab(id) {
   const t = tabs.get(id);
-  if (!t || id === TAB_MAIN || id === activeTab || t.objs.size || t.steps.length) return;
+  if (!t || id === TAB_MAIN || id === activeTab || t.objs.size || t.steps.length) return false;
   const used = x => x && x.tab === id;
-  if ([...tabs.values()].some(x => x.parent === id) || [...pendingHeld].some(used) || forks.some(f => used(f.turn)) || used(liveTurn) || queue.some(it => used(it.turn))) return;
+  if ([...tabs.values()].some(x => x.parent === id) || [...pendingHeld].some(used) || forks.some(f => used(f.turn)) || used(liveTurn) || queue.some(it => used(it.turn)) || pops.some(p => p.tab === id)) return false;
   t.layer.remove(); tabs.delete(id);
   dlog('tab: removed the empty tab', JSON.stringify(t.title));
   renderTabs(); renderBadges(); saveSoon();
+  return true;
 }
 
 // ---- saving and loading ----

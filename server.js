@@ -299,9 +299,11 @@ function upstreamFor(model, session) {
 maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
 
 // ---------- proactive web search ----------
-// Before an answer, a quick call to the same model (low reasoning) decides whether the answer needs current or
-// latest information; only then does it search. If that call fails or is slow, keyword rules decide. The results go to the teacher as marked,
-// untrusted context. WEB_SEARCH=off turns it off; Tavily is used when TAVILY_API_KEY is set, DuckDuckGo otherwise.
+// Before an answer, a quick call to the same model (low reasoning), the planner, reads the learner's words and decides
+// whether to search the web, whether they asked for a new tab, and whether they asked for the research agent (and on
+// which model). It runs for every question (also when a link is read instead, or search is off: the tab and the agent
+// are still its to decide); it is asked once more if it fails, then the question fails with the reason.
+// Search results go to the teacher as marked, untrusted context. WEB_SEARCH=off turns it off; Tavily is used when TAVILY_API_KEY is set, DuckDuckGo otherwise.
 const searchOn = () => links.enabled() && !/^(0|off|false|no)$/i.test(process.env.WEB_SEARCH || '');
 // the learner's own words (without the BOARD NOW state the app puts in front of them)
 // the learner's own words: the blocks the app puts in front of them (LEARNING HISTORY, AGENT RESEARCH, BOARD NOW, in any order) are
@@ -324,7 +326,7 @@ const PLANNER = (models = '(none)') => `You read a learner's latest message befo
 Do not search for concepts, fundamentals, how established things work (attention, transformers, hash maps, TCP, the chain rule, how React hooks work), history that is settled, arithmetic, small talk, or questions about the drawing on the board, even when they name a well-known thing. If you are unsure whether newer information matters, search.
 2. TAB: whether the learner wants this answer shown on a separate board (a new tab of the whiteboard). Words about WHERE to show the answer mean yes, in any wording or language: "explain it in a new tab", "do it in another tab", "show this on a fresh board", "naye tab mein samjhao", "alag board par". They mean yes even when the topic itself is about tabs, windows or apps ("what is the host window, explain it in a new tab"). A question whose subject is tabs, with no wish about where to show the answer ("how does a browser open a new tab?", "why does each tab get its own process?"), is no. When the message asks to explain or show something and names a new tab or board but you cannot tell which it is, it is yes. For yes, give a 2-4 word title for the tab (the subject, not the word "tab"); for no, give "". The tab decision never changes the search decision, and the search queries are about the subject only (never about opening tabs).
 
-3. AGENT: whether the learner wants a research agent to look into this (opencode, "the agent", "the sub-agent", "ask opencode", "cross-check with opencode", "verify it with an agent", in any wording or language). Only an explicit wish for an agent or opencode is yes; a plain "check the web" is a web search, not the agent. If they name or hint at a model, give the id from MODELS below that best fits what they said, as your best guess: people say names loosely and miss versions ("GLM 5.3" → glm-5.3, "glm flash" → glm-5.3-flash, "deepseek" or "deepseek flash" → deepseek-v4.1-flash, "kimi" → the newest kimi, "gpt" → a gpt model). Pick within the family they named, even when the version or size they said is not listed ("gpt 9" with only gpt-6 listed → the gpt model): when several fit, the newest or the one whose words match best. Only when no model of that family or maker is listed at all, give "unknown:<what they said>". If they name no model, give "". Give a reasoning level only when they ask for one: a level word about thinking ("at high", "low reasoning", "max effort") or how hard to think ("think hard" → high); give it as one of that model's levels. Words that are part of a model's name or size ("ultra", "pro", "max" in "qwen max", "flash") are never a level. Otherwise "". For the agent, "search" is false (the agent researches instead).
+3. AGENT: whether the learner wants a research agent to look into this (opencode, "the agent", "the sub-agent", "ask opencode", "cross-check with opencode", "verify it with an agent", in any wording or language). Only an explicit wish for an agent or opencode is yes; a plain "check the web" is a web search, not the agent. If they name or hint at a model, give the id from MODELS below that best fits what they said, as your best guess: people say names loosely and miss versions ("GLM 5.3" → glm-5.3, "glm flash" → glm-5.3-flash, "deepseek" or "deepseek flash" → deepseek-v4.1-flash, "kimi" → the newest kimi, "gpt" → a gpt model). Pick within the family they named, even when the version or size they said is not listed ("gpt 9" with only gpt-6 listed → the gpt model): when several fit, the newest or the one whose words match best. Only when no model of that family or maker is listed at all, give "unknown:<what they said>". If they name no model, give "". Give a reasoning level only when they ask for one: a level word about thinking ("at high", "low reasoning", "max effort", "medium") or how hard to think ("think hard" → high), as the word they meant from: none, minimal, low, medium, high, xhigh, max, even if the model does not list it (the nearest level the model has is used). Words that are part of a model's name or size ("ultra", "pro", "max" in "qwen max", "flash") are never a level. Otherwise "". For the agent, "search" is false (the agent researches instead).
 
 MODELS (OpenCode Go id: reasoning levels):
 ${models}
@@ -349,6 +351,7 @@ async function planOnce(msgs, model, session, signal) {
   const q = lastUserText(msgs).slice(0, 2000);
   const recent = msgs.filter(m => m.role !== 'system').slice(-5, -1).map(m => `${m.role}: ${textOf(m.content).slice(0, 400)}`).join('\n');
   const ac = new AbortController(); const stop = () => ac.abort(); signal && signal.addEventListener('abort', stop);
+  if (signal && signal.aborted) ac.abort();   // stopped before it began
   const timer = setTimeout(stop, PLANNER_MS());
   try {
     const prefix = isOG(model) ? OG_PREFIX : isOR(model) ? OR_PREFIX : '';
@@ -423,9 +426,10 @@ async function handleSearch(req, res) {
   try {
     if (body.step === 'plan') {
       const key = searchKey(msgs), hit = searchCache.get(key);
-      const got = hit && Date.now() - hit.at < 10 * 60_000 ? hit.plan : await planSearch(msgs, model, String(body.session || ''), ac.signal);
+      const fresh = hit && Date.now() - hit.at < 10 * 60_000;
+      const got = fresh ? hit.plan : await planSearch(msgs, model, String(body.session || ''), ac.signal);
       const plan = mayRun ? got : { ...got, search: false, queries: [] };
-      if (!hit) searchCache.set(key, { at: Date.now(), plan, found: [], block: '', done: !plan.search });
+      if (!fresh) { searchCache.set(key, { at: Date.now(), plan, found: [], block: '', done: !plan.search }); if (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value); }
       return sendJSON(res, 200, { enabled: searchOn(), ...plan });
     }
     if (!mayRun) return sendJSON(res, 200, { enabled: searchOn(), search: false, queries: [] });

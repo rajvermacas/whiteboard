@@ -126,7 +126,7 @@ async function restoreInflight() {
       t.held = itemsIn(t, h.items); t.savedBeat = null; t.streamDone = !!h.turn.streamDone;
       const ub = bubble(h.user); ub.classList.add('pending');
       const w = document.createElement('span'); w.className = 'wait'; w.textContent = '⏳ Answering on the side… (carried over from before the reload)'; ub.appendChild(w);
-      t.heldUser = { msg: h.user, el: ub, wait: w }; t.el = bubble(t.msg); t.el.remove();
+      t.heldUser = { msg: h.user, el: ub, wait: w, cancel: cancelButton(t, ub) }; t.el = bubble(t.msg); t.el.remove();
       pendingHeld.add(t);
       nodes.push(t);
       if (!t.streamDone) resume.push(t);
@@ -166,8 +166,8 @@ async function continueStream(t) {
     await loadHistory();
     const messages = withTab(t.tab, () => buildMessages(t.ask, [], [], null, false, t.aside));
     messages.push({ role: 'assistant', content: sofar },
-      { role: 'user', content: '[The page was reloaded while you were answering, so your answer above was cut off there. Continue it from exactly where it stopped, in the same JSON Lines format. Do not repeat any line above and do not start over. If it was already complete, reply with just {"ok":true}.]' });
-    await streamAnswer(messages, { model, effort: eff === 'auto' ? null : eff, run: t.run, turn: t, signal: ac.signal }); }
+      { role: 'user', content: '[The page was reloaded while you were answering, so your answer above was cut off there. Continue it from exactly where it stopped, in the same JSON Lines format. Do not repeat any line above and do not start over. If it was already complete, reply with just {"ok":true} (or, when your reply must be {"lines":[…]}, {"lines":[{"ok":true}]}).]' });
+    await streamAnswer(messages, { model, effort: eff === 'auto' ? null : eff, run: t.run, turn: t, signal: ac.signal, continuation: true }); }
   catch (e) { if (!ac.signal.aborted) dlog('reload: could not get the rest of', lab(t), e.code || '', e.message || ''); }
   finally {
     if (unloading) await afterUnload();   // the page is going away: the abort is not the end of this answer (base.js)

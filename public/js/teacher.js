@@ -530,12 +530,13 @@ async function sendQ(q, opts, opened) {
   const tabId = into ? into.tab : activeTab;
   let image = null;
   if (inkIds.length) { try { const reg = inkRegion(inkIds); if (reg) image = await boardImage(reg); } catch (e) { console.warn('sketch image failed', e); } }
-  if (!own) { inkSinceAsk.clear(); $('#attach').hidden = true; input.placeholder = 'Ask about…'; }
+  if (!own) { inkSinceAsk.clear(); $('#attach').hidden = true; input.placeholder = askPlaceholder(); }
   const pics = (opts.images || []).map(p => p.url);
   try { await loadHistory(); } catch (e) {
     dlog('learning history failed:', e.message);
     bubble({ role: 'system', text: `⚠ Couldn't load your learning history (${e.message}), so the question was not sent.` });
     if (!input.value.trim()) input.value = q;   // nothing was sent: the question waits in the box
+    if (opts.agent) setAgentArmed(true);       // and so does 🤖
     return;
   }
   const messages = withTab(tabId, () => buildMessages(into ? into.note + q : q, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
@@ -562,11 +563,7 @@ async function sendQ(q, opts, opened) {
     // the question shows at once, marked as waiting; the answer's bubble appears when it takes over
     turn.el.remove(); ub.classList.add('pending');
     const w = document.createElement('span'); w.className = 'wait'; ub.appendChild(w);
-    // ✕ Cancel: the learner takes the question back any time before its answer takes over (chat.js cancelHeld)
-    const cx = document.createElement('button'); cx.type = 'button'; cx.className = 'cancelAsk'; cx.textContent = '✕ Cancel';
-    cx.title = 'Cancel this question: its answer is stopped and never plays'; cx.onclick = e => { e.stopPropagation(); cancelHeld(turn); };
-    ub.appendChild(cx);
-    turn.held = []; turn.heldUser = { msg: userMsg, el: ub, wait: w, cancel: cx }; turn.intro = opts.intro; turn.pulse = opts.pulse || null; turn.askedIn = askedIn;
+    turn.held = []; turn.heldUser = { msg: userMsg, el: ub, wait: w, cancel: cancelButton(turn, ub) }; turn.intro = opts.intro; turn.pulse = opts.pulse || null; turn.askedIn = askedIn;
     turn.pausedAsk = isPaused() && !scrub;   // asked while paused: the lesson stays paused until this answer plays (chat.js)
     // the note is "<what> · <time> · <tokens> · <then>"; the time and tokens are filled in live (showThinking below)
     turn.heldUser.note = turn.pausedAsk ? ['⏳ Answering…', 'the lesson stays paused until it is ready']
@@ -618,7 +615,8 @@ async function sendQ(q, opts, opened) {
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
     const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
     const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, { forceAgent: useAgent, effort });
-    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
+    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
+      () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } });
     const searched = pre.searched;
     linkStatus = ''; showThinking();
     const first = { ...opts, search: searched };
@@ -678,6 +676,7 @@ async function sendQ(q, opts, opened) {
         : code === 'network' || err instanceof TypeError ? 'Cannot reach the local server. Is `npm start` still running?'
         : `Something went wrong (${code})${err.message ? ': ' + err.message : ''}`;
       if (turn.held) dropHeld(turn, code === 'no_lines' ? 'the answer had nothing to say or draw' : 'failed: ' + code);
+      if (turn.askedTab && turn.tab && dropEmptyTab(turn.tab)) forgetTab(turn);   // the tab opened for it is still empty
       const em = { role: 'error', text }; chat.push(em); bubble(em);
     }
   } finally {
@@ -741,7 +740,8 @@ function itemReader(onItem) {
     else if (start > 4096) { buf = buf.slice(start); pos -= start; start = 0; }
   };
 }
-async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false }) {
+// continuation: the rest of an answer cut off by a reload (inflight.js); there {"ok":true} means it was already complete
+async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false }) {
   let content = '', partial = '', jsonBuf = null, strays = 0, used = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
   let usage = null, firstT = 0;   // the provider's token count (last chunk) and when the reply started arriving
   // brace depth outside strings: >0 means the JSON object continues on the next line
@@ -802,7 +802,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
       for (const it of items) {
         if (!it || typeof it !== 'object') continue;
         if (turn && (it.say != null || it.cmd || it.type || it.op)) turn.jsonSeen = true;   // a plan line alone does not count: the model may still answer in prose
-        if (it.ok === true) used++;   // "already complete" (a continuation after a reload): an answer, not an empty one
+        if (it.ok === true && continuation) used++;   // "already complete" (a continuation after a reload): an answer, not an empty one
         if (typeof it.plan === 'string') dlog('plan:', it.plan.slice(0, 200));
         if (it.plan && typeof it.plan === 'object' && typeof it.plan.depth === 'string') applyPlan(turn, it.plan);
         if (Array.isArray(it.topics)) { const tp = it.topics.filter(x => x && typeof x === 'object' && typeof x.title === 'string' && x.title.trim()).map(x => ({ title: clip(x.title.trim(), 60), why: clip(str(x.why, 200).trim(), 120) })).slice(0, 5); if (tp.length) turn.topics = tp; }
@@ -834,7 +834,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
 
   const res = await fetch('/api/chat', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema(), own: turn && turn.ask ? String(turn.ask) : undefined }),
+    body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema(), own: turn && turn.ask && !followUp && !continuation ? String(turn.ask) : undefined }),
   });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));

@@ -9,7 +9,7 @@ function setAgentArmed(on) {
   agentArmed = !!on;
   agentBtn.classList.toggle('on', agentArmed); agentBtn.setAttribute('aria-pressed', String(agentArmed));
   agentBtn.dataset.tip = agentArmed ? 'Agent on: your next question is researched first (click to turn off)' : 'Research the next question with the agent first';
-  input.placeholder = agentArmed ? 'Ask, and the agent researches it first…' : 'Ask about…';
+  input.placeholder = askPlaceholder();
 }
 agentBtn.onclick = () => { setAgentArmed(!agentArmed); dlog('user: 🤖 agent', agentArmed ? 'on for the next question' : 'off'); input.focus({ preventScroll: true }); };
 // The model the agent runs on: the one the learner named ("cross-check with opencode on GLM 5.3 at high", read by the
@@ -26,13 +26,36 @@ function agentModelFor(asked, teacherModel, teacherEffort) {
 // ask() takes it: one question per click
 function takeAgent() { if (!agentArmed) return false; setAgentArmed(false); return true; }
 
-// Run the agent for question q; on success its findings are put in front of the learner's message in `messages`
-async function agentFirst(messages, q, model, effort, ub, status, signal) {
+// Run the agent for question q; on success its findings are put in front of the learner's message in `messages`.
+// While it works, a row under the question shows the model, the time so far, the step it is on and ✕ Cancel (onCancel
+// cancels the whole question: a side question as its own ✕ Cancel does, a main one like ■).
+async function agentFirst(messages, q, model, effort, ub, status, signal, tabId, onCancel) {
   // the lesson, the teacher's last answer (what a "cross-check" checks) and the board, for context
   const said = (chat.filter(m => m.role === 'assistant' && m.text).pop() || {}).text || '';
-  const context = clip(`Lesson: ${lesson.topic || ''}${said ? `\nThe teacher's last answer: ${clip(said, 1500)}` : ''}\n${objs.size ? clip(boardSummary(), 1200) : ''}`, 3200);
-  const label = `${modelName(model)}${effort ? ' · ' + effort : ''}`;
+  const board = withTab(tabs.has(tabId) ? tabId : activeTab, () => objs.size ? clip(boardSummary(), 1200) : '');   // the board the question belongs to
+  const context = clip(`Lesson: ${lesson.topic || ''}${said ? `\nThe teacher's last answer: ${clip(said, 1500)}` : ''}\n${board}`, 3200);
+  let label = `${modelName(model)}${effort ? ' · ' + effort : ''}`, stepNow = 'starting…';
+  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000) + 's';
+  const row = document.createElement('div'); row.className = 'agentRun';
+  const txt = document.createElement('span'); row.appendChild(txt);
+  const cx = document.createElement('button'); cx.type = 'button'; cx.className = 'cancelAsk'; cx.textContent = '✕ Cancel'; cx.title = 'Cancel this question: the agent is stopped and nothing is answered';
+  cx.onclick = e => { e.stopPropagation(); dlog('user: cancelled the agent at', secs()); onCancel(); };
+  row.appendChild(cx); ub.appendChild(row); scrollChat();
+  const ownCancel = ub.querySelector(':scope > .cancelAsk'); if (ownCancel) ownCancel.hidden = true;   // one Cancel while the agent works
+  const paint = () => { txt.textContent = `🤖 Agent · ${label} · ${secs()} · ${stepNow}`; };
+  paint(); const tick = setInterval(paint, 500);
+  const finish = text => { clearInterval(tick); cx.remove(); if (ownCancel && ownCancel.isConnected) ownCancel.hidden = false; txt.textContent = text; row.classList.add('done'); };
   dlog('agent: on', label);
+  try {
+    const r = await runAgent();
+    finish(`🤖 researched by the agent (${label}) in ${secs()}: ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}${r.adjusted ? ' · ' + r.adjusted : ''}`);
+    row.title = [r.adjusted, ...r.steps].filter(Boolean).join('\n') || 'no tool steps';
+    return r;
+  } catch (e) {
+    finish(signal.aborted ? `✕ agent stopped after ${secs()}` : `✕ the agent failed after ${secs()}`);
+    throw e;
+  }
+  async function runAgent() {
   status(`🤖 Agent (${label}): starting…`);
   const res = await fetch('/api/agent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model, effort, question: q, context }) });
   if (!res.ok) {
@@ -40,7 +63,7 @@ async function agentFirst(messages, q, model, effort, ub, status, signal) {
     throw Object.assign(new Error((j.error && j.error.message) || res.statusText), { code: (j.error && j.error.code) || 'agent_failed' });
   }
   const reader = res.body.getReader(), dec = new TextDecoder(), steps = [];
-  let buf = '', out = null;
+  let buf = '', out = null, adjusted = '';
   for (;;) {
     const { done, value } = await reader.read();
     if (value) buf += dec.decode(value, { stream: true });
@@ -49,7 +72,9 @@ async function agentFirst(messages, q, model, effort, ub, status, signal) {
       const ev = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
       if (!ev.startsWith('data:')) continue;
       let j; try { j = JSON.parse(ev.slice(5)); } catch { continue; }
-      if (j.step) { steps.push(j.step); dlog('agent:', j.step); status(`🤖 Agent (${label}): ${j.step}`); }
+      if (j.model) { label = `${modelName(j.model)}${j.effort ? ' · ' + j.effort : ''}`; if (j.adjusted) { dlog('agent:', j.adjusted); stepNow = j.adjusted; status(`🤖 Agent (${label}): ${j.adjusted}`); } paint(); }
+      if (j.adjusted && !adjusted) adjusted = j.adjusted;
+      if (j.step) { steps.push(j.step); dlog('agent:', j.step); stepNow = j.step; paint(); status(`🤖 Agent (${label}): ${j.step}`); }
       if (j.error) throw Object.assign(new Error(j.error.message || 'the agent failed'), { code: j.error.code || 'agent_failed' });
       if (j.done) out = j;
     }
@@ -61,8 +86,6 @@ async function agentFirst(messages, q, model, effort, ub, status, signal) {
   const last = messages[messages.length - 1];
   if (Array.isArray(last.content)) { const t = last.content.find(p => p.type === 'text'); t.text = block + t.text; }
   else last.content = block + last.content;
-  const note = document.createElement('span'); note.className = 'about linknote';
-  note.textContent = `🤖 researched by the agent (${label}): ${steps.length} step${steps.length === 1 ? '' : 's'}`;
-  note.title = steps.join('\n') || 'no tool steps';
-  ub.appendChild(note); scrollChat();
+  return { steps, adjusted };
+  }
 }
