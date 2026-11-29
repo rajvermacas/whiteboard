@@ -674,7 +674,7 @@ async function sendQ(q, opts, opened) {
         : code === 'network' || err instanceof TypeError ? 'Cannot reach the local server. Is `npm start` still running?'
         : `Something went wrong (${code})${err.message ? ': ' + err.message : ''}`;
       if (turn.held) dropHeld(turn, code === 'no_lines' ? 'the answer had nothing to say or draw' : 'failed: ' + code);
-      if (turn.askedTab && turn.tab && dropEmptyTab(turn.tab)) forgetTab(turn);   // the tab opened for it is still empty
+      if (turn.askedTab && turn.tab) { const back = dropEmptyTab(turn.tab); if (back) forgetTab(turn, back); }   // the tab opened for it is still empty
       const em = { role: 'error', text }; chat.push(em); bubble(em);
     }
   } finally {

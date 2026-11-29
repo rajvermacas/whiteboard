@@ -316,7 +316,7 @@ function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.r
 const ownOf = body => typeof body.own === 'string' && body.own.trim() ? body.own.slice(0, 8000) : null;
 const lastUserText = msgs => { if (msgs.own != null) return msgs.own; for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
 const today = () => new Date().toISOString().slice(0, 10);
-const PLANNER = (models = '(none)') => `You read a learner's latest message before a whiteboard teacher answers it, and decide two things.
+const PLANNER = (models = '(none)') => `You read a learner's latest message before a whiteboard teacher answers it, and decide three things.
 
 1. SEARCH: whether to run a web search first. Today is ${today()}. Most questions do not need one: search only when a good answer needs current or latest information that may be newer than your training or may have changed since:
 - the latest, newest, current or recent state of something: news, releases, versions, prices, availability, benchmarks, leaderboards, rankings, who leads or owns what
@@ -335,8 +335,16 @@ Reply with JSON only, no other text: {"search": true or false, "queries": ["1 or
 // how long one planner call may take (a reasoning model under load needs more than a few seconds)
 const PLANNER_MS = () => Number(process.env.PLANNER_TIMEOUT_MS) || 15000;
 // the models the research agent can run on (opencode only has OpenCode Go's), for the planner and /api/agent
-const agentModels = async () => API_KEY ? (await getModels()).models.filter(m => m.provider === 'opencode') : [];
-const agentModelsText = async () => (await agentModels()).map(m => `${m.id}: ${m.efforts.length ? m.efforts.join(', ') : '-'}`).join('\n') || '(none)';
+// (the catalogue is cached for 10 minutes; reading it again has its own 8 s limit)
+async function agentModels() {
+  if (!API_KEY) throw new Error('the research agent needs OPENCODE_API_KEY in .env (its models are OpenCode Go\'s, checked against that list)');
+  let timer;
+  const late = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('the OpenCode Go model list did not arrive in 8s')), 8000); });
+  try { return (await Promise.race([getModels(), late])).models.filter(m => m.provider === 'opencode'); } finally { clearTimeout(timer); }
+}
+// for the planner: without the list it can still decide everything, only naming a model is not checked here
+// (/api/agent checks it, and fails with the reason)
+const agentModelsText = async () => { try { return (await agentModels()).map(m => `${m.id}: ${m.efforts.length ? m.efforts.join(', ') : '-'}`).join('\n') || '(none)'; } catch (e) { return `(not available: ${e.message})`; } };
 // the planner: one call, asked once more if it fails; then the question fails with the reason (no rules stand in)
 async function planSearch(msgs, model, session, signal) {
   try { return await planOnce(msgs, model, session, signal); }
@@ -349,6 +357,9 @@ async function planSearch(msgs, model, session, signal) {
 }
 async function planOnce(msgs, model, session, signal) {
   const q = lastUserText(msgs).slice(0, 2000);
+  // the models the agent may run on, read before the planner's own time limit starts (it has its own)
+  const modelsText = await agentModelsText();
+  const listed = await agentModels().then(l => ({ ok: true, ids: new Set(l.map(m => m.id)) }), () => ({ ok: false, ids: new Set() }));
   const recent = msgs.filter(m => m.role !== 'system').slice(-5, -1).map(m => `${m.role}: ${textOf(m.content).slice(0, 400)}`).join('\n');
   const ac = new AbortController(); const stop = () => ac.abort(); signal && signal.addEventListener('abort', stop);
   if (signal && signal.aborted) ac.abort();   // stopped before it began
@@ -357,7 +368,7 @@ async function planOnce(msgs, model, session, signal) {
     const prefix = isOG(model) ? OG_PREFIX : isOR(model) ? OR_PREFIX : '';
     const up = upstreamFor(model, session + '-search');
     const body = { model: prefix ? model.slice(prefix.length) : model, stream: false, max_tokens: 1500, temperature: 0,
-      messages: [{ role: 'system', content: PLANNER(await agentModelsText()) }, { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Learner's latest message:\n${q}` }] };
+      messages: [{ role: 'system', content: PLANNER(modelsText) }, { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Learner's latest message:\n${q}` }] };
     if (isOR(model)) body.reasoning = { effort: 'low' }; else body.reasoning_effort = 'low';
     const r = await fetch(`${up.base}/chat/completions`, { method: 'POST', headers: up.headers, body: JSON.stringify(body), signal: ac.signal });
     if (!r.ok) throw new Error('planner HTTP ' + r.status);
@@ -369,7 +380,7 @@ async function planOnce(msgs, model, session, signal) {
     const ag = d.agent && typeof d.agent === 'object' ? d.agent : {};
     const agent = { use: ag.use === true, model: typeof ag.model === 'string' ? ag.model.trim().slice(0, 80) : '', effort: typeof ag.effort === 'string' ? ag.effort.trim().toLowerCase().slice(0, 12) : '' };
     // a model it named must be one of the list (or marked unknown, for the learner to see); a wrong id is a failed call
-    if (agent.use && agent.model && !agent.model.startsWith('unknown:') && !(await agentModels()).some(m => m.id === agent.model)) throw new Error(`planner named a model that is not on the list: ${agent.model}`);
+    if (agent.use && agent.model && !agent.model.startsWith('unknown:') && listed.ok && !listed.ids.has(agent.model)) throw new Error(`planner named a model that is not on the list: ${agent.model}`);
     return { search: d.search && queries.length > 0 && !agent.use, queries, tab: typeof d.tab === 'string' ? d.tab.trim().slice(0, 40) : '', agent, via: 'planner' };
   } catch (e) {
     throw ac.signal.aborted && !(signal && signal.aborted) ? new Error(`no answer in ${PLANNER_MS() / 1000}s`) : e;

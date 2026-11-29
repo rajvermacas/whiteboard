@@ -392,8 +392,7 @@ function cancelButton(t, ub) {
   ub.appendChild(cx); return cx;
 }
 // a tab removed while the turn still names it: the turn and its messages go back to the board it was opened from
-function forgetTab(t) {
-  const back = t.tabFrom || TAB_MAIN;
+function forgetTab(t, back) {
   t.tab = back; for (const m of [t.msg, t.userMsg, t.heldUser && t.heldUser.msg].filter(Boolean)) { if (back === TAB_MAIN) { delete m.tab; delete m.tabTitle; } else { m.tab = back; m.tabTitle = tabTitle(back); } }
   for (const el of [t.el, t.userEl, t.heldUser && t.heldUser.el].filter(Boolean)) el.querySelectorAll('.tabTag').forEach(x => x.remove());
 }
@@ -402,7 +401,7 @@ function cancelHeld(t) {
   dlog('user: cancelled', lab(t), t.streamDone ? '(its answer was ready)' : t.ready ? '(its answer was arriving)' : '(before its answer started)');
   t.cancelled = true; dropHeld(t, 'cancelled');
   if (t.abort && !t.streamDone) t.abort.abort();
-  if (t.tab && dropEmptyTab(t.tab)) forgetTab(t);
+  const back = t.tab && dropEmptyTab(t.tab); if (back) forgetTab(t, back);
   saveSoon();
 }
 function dropHeld(t, why = 'stopped') {

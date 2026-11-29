@@ -19,8 +19,15 @@ function workDir() {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'whiteboard-agent-'));
   fs.chmodSync(d, 0o700);
   const dir = process.env.AGENT_DIR ? path.resolve(process.env.AGENT_DIR) : '';
-  const only = dir ? { '*': 'deny', [dir + '/*']: 'allow', [dir + '/**']: 'allow' } : 'deny';
-  const permission = { '*': 'deny', websearch: 'allow', webfetch: 'allow', read: only, glob: only, grep: only, list: only, external_directory: only };
+  // read and external_directory are checked against paths: only AGENT_DIR (the folder itself is read to list it);
+  // glob and grep are checked against their pattern, and the folder they search is held by external_directory
+  const only = dir ? { '*': 'deny', [dir]: 'allow', [dir + '/*']: 'allow', [dir + '/**']: 'allow' } : 'deny';
+  // web fetch: any public page, never this computer or the local network (a page could otherwise make the agent read
+  // this app's own API, or a router's, and pass it on)
+  const web = { '*': 'allow' };
+  for (const host of ['localhost', '127.*', '0.*', '10.*', '192.168.*', '169.254.*', '[*', '*.local', '*.localhost', '*.internal', ...Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*`)])
+    for (const scheme of ['http', 'https']) { web[`${scheme}://${host}`] = 'deny'; web[`${scheme}://${host}/*`] = 'deny'; web[`${scheme}://${host}:*`] = 'deny'; }
+  const permission = { '*': 'deny', websearch: 'allow', webfetch: web, read: only, external_directory: only, glob: dir ? 'allow' : 'deny', grep: dir ? 'allow' : 'deny' };
   const cfg = { agent: { [AGENT_ID]: { mode: 'primary', description: 'Whiteboard research agent: web search and fetch only (and reading AGENT_DIR)', permission } } };
   fs.writeFileSync(path.join(d, 'opencode.json'), JSON.stringify(cfg, null, 1));
   return d;
@@ -51,8 +58,10 @@ async function handleAgent(req, res, readBody, agentModels) {
   const model = typeof body.model === 'string' ? body.model : '', question = String(body.question || '').slice(0, 4000);
   const fail = (status, code, message) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { code, message } })); };
   if (!question.trim()) return fail(400, 'invalid_request', 'No question');
-  // the agent runs on OpenCode Go (opencode's own provider): the teacher's model must be one of its models
-  let list; try { list = await agentModels(); } catch (e) { return fail(502, 'agent_failed', 'could not read the OpenCode Go model list: ' + e.message); }
+  let gone = false; res.on('close', () => { gone = true; });   // cancelled while it was still getting ready
+  // the agent runs on OpenCode Go (opencode's own provider): the model must be one of its models
+  let list; try { list = await agentModels(); } catch (e) { return fail(502, 'agent_model', e.message); }
+  if (gone) return;
   const info = list.find(m => m.id === model);
   if (!info) return fail(400, 'agent_model', `the research agent runs on OpenCode Go models, and ${model || 'no model'} is not one of them`);
   // a level the model does not have: the nearest one it has (the learner's choice; the browser is told and shows it)
@@ -60,19 +69,21 @@ async function handleAgent(req, res, readBody, agentModels) {
   const effort = nearestLevel(asked, info.efforts);
   const adjusted = asked && effort !== asked ? `${info.name || model} has no “${asked}” reasoning level, so ${effort ? `“${effort}”` : 'its default'} is used` : '';
   let cwd; try { cwd = workDir(); } catch (e) { return fail(500, 'agent_failed', 'could not prepare the agent folder: ' + e.message); }
-  const args = ['run', '-m', `opencode-go/${model}${effort ? '#' + effort : ''}`, '--agent', AGENT_ID, '--archived', '--format', 'json', PROMPT(question, String(body.context || '').slice(0, 4000))];
+  let cleaned = false; const cleanup = () => { if (cleaned) return; cleaned = true; fs.rm(cwd, { recursive: true, force: true }, () => {}); };
+  const args = ['run', '-m', `opencode-go/${model}${effort ? '#' + effort : ''}`, '--agent', AGENT_ID, '--standalone', '--archived', '--format', 'json', PROMPT(question, String(body.context || '').slice(0, 4000))];
   let child;
   // only what opencode needs to run (it signs in with its own stored login): none of this server's API keys
   const env = {}; for (const k of ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME']) if (process.env[k]) env[k] = process.env[k];
   try { child = spawn(BIN(), args, { cwd, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); running.add(child); }
-  catch (e) { return fail(500, 'agent_failed', `could not start opencode (${e.message}). Is it installed? OPENCODE_BIN can point to it.`); }
+  catch (e) { cleanup(); return fail(500, 'agent_failed', `could not start opencode (${e.message}). Is it installed? OPENCODE_BIN can point to it.`); }
 
   res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive' });
   const send = o => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(o)}\n\n`); };
   send({ model, effort, adjusted });
   let text = '', errTail = '', buf = '', steps = 0, finished = false;
   const end = o => { if (finished) return; finished = true; clearTimeout(timer); send(o); res.end(); stop(child); };
-  child.on('exit', () => { running.delete(child); fs.rm(cwd, { recursive: true, force: true }, () => {}); });
+  child.on('exit', () => { running.delete(child); cleanup(); });
+  child.on('close', () => { running.delete(child); cleanup(); });   // a spawn error emits close, never exit
   const timer = setTimeout(() => end({ error: { code: 'agent_failed', message: `no answer from the agent in ${TIMEOUT_MS() / 1000}s` } }), TIMEOUT_MS());
   res.on('close', () => { if (!finished) { finished = true; clearTimeout(timer); stop(child); } });   // Cancel / Stop
   child.on('error', e => end({ error: { code: 'agent_failed', message: `could not start opencode (${e.message}). Is it installed? OPENCODE_BIN can point to it.` } }));
