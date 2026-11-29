@@ -171,8 +171,8 @@ function tabTarget(newTab, ids) {
   return { tab: t.id, note, about: got.names };
 }
 
-// The teacher decided this answer belongs on its own board (its first line was {"tab":"title"}: the learner asked for a
-// new tab, in whatever words). A new tab is opened from the board the question was asked on, and every line of the
+// The teacher decided this answer belongs on its own board (the "tab" of its plan, the first line of every answer, is a
+// title: the learner asked for a new tab, in whatever words). A new tab is opened from the board the question was asked on, and every line of the
 // answer goes there (runQueue switches to it, as for a double-click). Only before the answer has drawn anything.
 function openAskedTab(turn, title) {
   if (MCP_MODE || !turn || turn.cmds || turn.askedTab || !title) return false;
