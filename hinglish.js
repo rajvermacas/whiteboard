@@ -1,7 +1,7 @@
-// Roman Hinglish → Devanagari for the Maya voice. Maya reads Devanagari as Hindi, but a Roman Hindi word
-// ("neeche", "hawa", "seedhi") is read with English sounds. So, in a Hinglish line, every Hindi word this list
-// knows is written in Devanagari before the line goes to Maya; English words ("wing", "lift", "vector") stay Roman,
-// and the chat keeps the line as the teacher wrote it. A word the list does not know stays as written.
+// Roman Hinglish → Devanagari, word by word, for the Maya voice. Maya reads Devanagari as Hindi, but a Roman Hindi
+// word ("neeche", "hawa", "seedhi") is read with English sounds. voicescript.js has a fast model rewrite each Hinglish
+// line in mixed script; this list then changes any Hindi word the model left in Roman letters. English words ("wing",
+// "lift", "vector") stay Roman. hindiCount() also tells maya.js whether a line is Hinglish at all.
 // Each entry is "roman|variant|…:देवनागरी".
 const WORDS = `
 hai:है hain|hein:हैं ho:हो hoon|hu|hun:हूँ tha:था thi:थी thin:थीं hoga:होगा hogi:होगी honge:होंगे hona:होना hone:होने hota:होता hoti:होती hote:होते hua:हुआ hui:हुई hue:हुए
@@ -102,4 +102,6 @@ function toDevanagari(line) {
   ws.forEach((x, k) => { if (x.hindi) parts[2 * k + 1] = MAP.get(x.w); });
   return parts.join('');
 }
-module.exports = { toDevanagari, hindiCount };
+// a Roman word this list writes in Devanagari somewhere (voicescript.js accepts it in a model's answer)
+const isHindiWord = w => MAP.has(String(w).toLowerCase());
+module.exports = { toDevanagari, hindiCount, isHindiWord };

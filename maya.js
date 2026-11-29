@@ -5,7 +5,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
-const { toDevanagari, hindiCount } = require('./hinglish');   // Hindi words in Devanagari, so Maya says them as Hindi
+const { hindiCount, toDevanagari } = require('./hinglish');
 
 const PY = process.env.MAYA_PYTHON || path.join(__dirname, '.venv-maya', 'bin', 'python');
 // all of Maya's voices are accepted; the settings list offers six of them
@@ -67,8 +67,19 @@ function start() {
 // surely Hindi (hinglish.js: "Agar cache miss hua, to CPU ko RAM tak jaana padta hai"). Words that are also English
 // (to, me, do, main, par) do not count. It decides how numbers are spelled out and whether Hindi words go to Devanagari.
 const isHindiLine = text => /[\u0900-\u097F]/.test(text) || hindiCount(text) >= 2;
-// voice: a Maya voice id from the app, "my_ishwari"; text: the line as written (Roman Hinglish, English or Hindi).
-// A Hinglish line goes to Maya with its Hindi words in Devanagari (see hinglish.js); an English line as written.
+// The text Maya gets for a line: a Hinglish line in mixed script, Hindi words in Devanagari (voicescript.js, set by
+// server.js); an English or Devanagari line as written. The server starts it before the line's turn to be voiced, so
+// the rewrite of one line runs while the line before it is voiced.
+let voiceScript = null;
+const setVoiceScript = fn => { voiceScript = fn; };
+function voiceText(text) {
+  if (!isHindiLine(text)) return Promise.resolve(text);
+  // written in Devanagari already (a learner who asks in Devanagari): only its Roman Hindi words, by the word list
+  if (/[\u0900-\u097F]/.test(text)) return Promise.resolve(toDevanagari(text));
+  if (!voiceScript) return Promise.reject(new Error('no Hinglish converter is set up for Maya'));
+  return voiceScript(text);
+}
+// voice: a Maya voice id from the app, "my_ishwari"; text: the line from voiceText()
 async function speak(text, voice) {
   const name = nameOf(voice); if (!name) throw new Error('unknown Maya voice ' + voice);
   await start();
@@ -76,9 +87,8 @@ async function speak(text, voice) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => fail(`Maya took over ${LINE_MS / 1000}s for one line`), LINE_MS);
     m.pending.set(id, { resolve, reject, timer });
-    try { const hinglish = isHindiLine(text);
-      m.proc.stdin.write(JSON.stringify({ id, text: hinglish ? toDevanagari(text) : text, voice: name, norm: hinglish ? 'hi' : 'en' }) + '\n'); }
+    try { m.proc.stdin.write(JSON.stringify({ id, text, voice: name, norm: isHindiLine(text) ? 'hi' : 'en' }) + '\n'); }
     catch (e) { m.pending.delete(id); clearTimeout(timer); reject(e); }
   });
 }
-module.exports = { start, speak, status, installed, hasVoice, isHindiLine };
+module.exports = { start, speak, status, installed, hasVoice, isHindiLine, voiceText, setVoiceScript };

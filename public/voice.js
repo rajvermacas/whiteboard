@@ -104,7 +104,7 @@ window.Voice = (() => {
   async function synth(text, speed) {
     const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice: cfg.voice, speed }) });
     if (r.status === 501) { serverState = 'unavailable'; checkServer(); throw new Error(engine() + ' is not available on the server'); }
-    if (!r.ok) throw new Error('server voice error ' + r.status);
+    if (!r.ok) { let why = ''; try { why = ((await r.json()).error || {}).message || ''; } catch {} throw new Error('server voice error ' + r.status + (why ? ': ' + why : '')); }
     const genMs = Number(r.headers.get('X-Gen-Ms') || 0);
     const arr = await r.arrayBuffer();
     const c = ensureCtx();
@@ -177,7 +177,11 @@ window.Voice = (() => {
   const isMaya = () => cfg.voice.startsWith('my_');
   const engine = () => isMaya() ? 'Maya 2' : 'Kokoro';
   function prepare(text) {
-    return { text: speakable(text), raw: text, audio: null, started: false };
+    const said = speakable(text);
+    // Maya: the server rewrites a Hinglish line in mixed script before voicing it (about a second): start that now,
+    // when the line arrives, not when its turn to be voiced comes
+    if (cfg.mode === 'kokoro' && isMaya() && said) fetch('/api/tts/prepare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: said, voice: cfg.voice }) }).catch(() => {});
+    return { text: said, raw: text, audio: null, started: false };
   }
   function want(h, urgent) {
     if (!h || !h.text || cfg.mode !== 'kokoro' || h.started) return;

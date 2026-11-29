@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const links = require('./links');   // reads links in the learner's message (LINK_FETCH=off disables)
 const hex = require('./hex');   // speak a question through the running Hex app (hold E on the board)
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
+const { makeVoiceScript } = require('./voicescript');   // Hinglish lines → mixed script for Maya, by a fast model
 
 // ---------- .env loader (tiny, no dependency) ----------
 function loadEnv(file) {
@@ -281,6 +282,7 @@ function upstreamFor(model, session) {
     : isOR(model) ? { base: OR_BASE, headers: { 'Authorization': `Bearer ${OR_KEY}`, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT, 'X-Title': 'Whiteboard Teacher' } }
     : { base: API_BASE, headers: upstreamHeaders(String(session || '').slice(0, 100)) };
 }
+maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
 
 // ---------- proactive web search ----------
 // Before an answer, a quick call to the same model (low reasoning) decides whether the answer needs current or
@@ -577,11 +579,14 @@ async function handleTTS(req, res) {
   const key = isMaya ? `${voice}|${text}` : `${voice}|${speed}|${text}`;   // Maya has one speed
   let job = tts.cache.get(key);
   if (!job) {
+    // a Hinglish line for Maya is rewritten in mixed script first: started now, outside the one-at-a-time chain, so it
+    // runs while the line before it is voiced
+    const said = sentenceChunks(text).map(c => isMaya ? maya.voiceText(c) : Promise.resolve(c)); said.forEach(p => p.catch(() => {}));   // per chunk, like /api/tts/prepare
     // one generation at a time keeps each sentence as fast as possible
     job = tts.chain = tts.chain.catch(() => {}).then(async () => {
       if (!isMaya) { await tts.loading; if (tts.state !== 'ready') throw new Error(tts.error || 'voice not ready'); }
       const t0 = Date.now(), pieces = []; let sr = 24000, len = 0;
-      for (const c of sentenceChunks(text)) { const a = await speakWith(c, voice, speed); sr = a.sampling_rate; pieces.push(a.audio); len += a.audio.length; }
+      for (const part of said) { const c = await part; const a = await speakWith(c, voice, speed); sr = a.sampling_rate; pieces.push(a.audio); len += a.audio.length; }
       const all = new Float32Array(len); let off = 0; for (const p of pieces) { all.set(p, off); off += p.length; }
       return { data: wav(all, sr), genMs: Date.now() - t0, seconds: len / sr };
     });
@@ -663,6 +668,14 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/links' && req.method === 'POST') return await handleLinks(req, res);
     if (url.pathname === '/api/search' && req.method === 'POST') return await handleSearch(req, res);
     if (url.pathname === '/api/tts' && req.method === 'POST') return await handleTTS(req, res);
+    // a line the page will voice soon: a Hinglish line for Maya starts its rewrite now (voicescript.js keeps it), so it
+    // is ready when the line's /api/tts comes; any error shows there
+    if (url.pathname === '/api/tts/prepare' && req.method === 'POST') {
+      let b; try { b = JSON.parse(await readBody(req, 20000)); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request' } }); }
+      const text = String(b.text || '').slice(0, 1500).trim();
+      if (text && maya.hasVoice(String(b.voice || '')) && maya.installed()) for (const c of sentenceChunks(text)) maya.voiceText(c).catch(() => {});
+      res.writeHead(204); return res.end();
+    }
     if (url.pathname === '/api/tts/status' && req.method === 'GET') {
       // a Maya voice reports Maya's own state (and starts it loading); every other voice reports Kokoro's
       const v = url.searchParams.get('voice') || '';
