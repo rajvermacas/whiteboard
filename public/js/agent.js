@@ -1,17 +1,9 @@
-/* Whiteboard Teacher — 🤖 Agent: the next question is researched first by an opencode agent (read-only: web search,
- * web fetch, files in the server's AGENT_DIR), on the teacher's own model. Its findings are put in front of the question
+/* Whiteboard Teacher — the research agent: when the learner asks for it in their question ("cross-check with opencode
+ * on GLM 5.3 at high", read by the question planner), the question is researched first by an opencode agent (web
+ * search, web fetch, files in the server's AGENT_DIR; agent.js on the server keeps it to that). Its findings are put in front of the question
  * as AGENT RESEARCH (marked, untrusted), and the teacher answers and draws as always. It works for a side question
  * too, and ✕ Cancel / Stop end the agent. If the agent fails, the question fails with the reason. */
 'use strict';
-let agentArmed = false;
-const agentBtn = $('#agentBtn');
-function setAgentArmed(on) {
-  agentArmed = !!on;
-  agentBtn.classList.toggle('on', agentArmed); agentBtn.setAttribute('aria-pressed', String(agentArmed));
-  agentBtn.dataset.tip = agentArmed ? 'Agent on: your next question is researched first (click to turn off)' : 'Research the next question with the agent first';
-  input.placeholder = askPlaceholder();
-}
-agentBtn.onclick = () => { setAgentArmed(!agentArmed); dlog('user: 🤖 agent', agentArmed ? 'on for the next question' : 'off'); input.focus({ preventScroll: true }); };
 // The model the agent runs on: the one the learner named ("cross-check with opencode on GLM 5.3 at high", read by the
 // planner), else the teacher's own if it is an OpenCode Go model, else DeepSeek V4.1 Flash at low. A model the learner
 // named that opencode does not have fails the question (agent_model) with what they said.
@@ -23,8 +15,6 @@ function agentModelFor(asked, teacherModel, teacherEffort) {
   if (isOpenCodeModel(teacherModel)) return { model: teacherModel, effort: asked.effort || teacherEffort || '', why: 'the teacher\'s' };
   return { model: AGENT_DEFAULT.model, effort: asked.effort || AGENT_DEFAULT.effort, why: 'default' };
 }
-// ask() takes it: one question per click
-function takeAgent() { if (!agentArmed) return false; setAgentArmed(false); return true; }
 
 // Run the agent for question q; on success its findings are put in front of the learner's message in `messages`.
 // While it works, a row under the question shows the model, the time so far, the step it is on and ✕ Cancel (onCancel

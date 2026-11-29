@@ -172,7 +172,6 @@ button { font: inherit; cursor: pointer; }
 body.paused #board { filter: saturate(.85); }
 .msg.user .steer { display: block; font-size: 11px; opacity: .8; margin-top: 2px; }
 #sendBtn:disabled { opacity: .5; cursor: default; }
-#agentBtn.on { background: #1d6fb8; color: #fff; border-color: #1d6fb8; box-shadow: 0 0 0 2px rgba(29,111,184,.25); }
 
 /* ---------- topic dialog ---------- */
 dialog { border: 0; border-radius: 16px; padding: 0; width: min(520px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.25); }

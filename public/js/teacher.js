@@ -475,9 +475,9 @@ async function readLinksFirst(q, ub, status, signal) {
 // The planner (server, one small call on the learner's own words) decides two things before the answer: a web search,
 // whether the learner wants the answer on a new tab, and whether they asked for the research agent (and on which model).
 // A new tab is opened here, before anything is drawn, and the teacher is told it draws on it. With the agent (asked in
-// words, or 🤖 on: forceAgent) there is no web search: the agent researches. Returns {searched, agent: {model, effort}|null}.
+// their words) there is no web search: the agent researches. Returns {searched, agent: {model, effort}|null}.
 // If the planner fails (after one retry on the server), the question fails with the reason.
-async function searchFirst(messages, model, ub, status, signal, own, turn, { forceAgent = false, effort = null } = {}) {
+async function searchFirst(messages, model, ub, status, signal, own, turn, effort = null) {
   const slim = messages.filter(m => m.role !== 'system').slice(-12).map(m => ({ role: m.role, content: Array.isArray(m.content) ? m.content.filter(p => p && p.type === 'text') : m.content }));
   const post = step => fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model, session: lesson.session, messages: slim, step, own }) })
     .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw Object.assign(new Error((j.error && j.error.message) || 'http ' + r.status), { code: (j.error && j.error.code) || 'planner_failed' }); return j; });
@@ -490,7 +490,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, { for
     const last = messages[messages.length - 1];
     if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
   }
-  if (forceAgent || asked) return { searched: false, agent: agentModelFor(asked ? plan.agent : {}, model, effort) };
+  if (asked) return { searched: false, agent: agentModelFor(plan.agent, model, effort) };
   try {
     if (!plan || !plan.search || !(plan.queries || []).length) return { searched: false, agent: null };
     status(`🔎 Searching the web: “${plan.queries[0].slice(0, 60)}”…`);
@@ -536,7 +536,6 @@ async function sendQ(q, opts, opened) {
     dlog('learning history failed:', e.message);
     bubble({ role: 'system', text: `⚠ Couldn't load your learning history (${e.message}), so the question was not sent.` });
     if (!input.value.trim()) input.value = q;   // nothing was sent: the question waits in the box
-    if (opts.agent) setAgentArmed(true);       // and so does 🤖
     return;
   }
   const messages = withTab(tabId, () => buildMessages(into ? into.note + q : q, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
@@ -606,7 +605,6 @@ async function sendQ(q, opts, opened) {
   const thinkTimer = setInterval(showThinking, 500);
 
   let modelApplied = null, failed = false, drawing = false;
-  const useAgent = !!opts.agent;   // 🤖 Agent: researched by the agent first (agent.js), instead of the web search step
   try {
     const opts = { model, effort, run, turn, signal: myAbort.signal, onReasoning: n => { reasoningChars += n; }, onContent: n => { contentChars += n; } };
     // links in the question: the server reads them first (the answer then gets them from its cache)
@@ -614,7 +612,7 @@ async function sendQ(q, opts, opened) {
     // could the web help? the server decides (leaning to yes) and searches; the answer then gets the results
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
     const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
-    const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, { forceAgent: useAgent, effort });
+    const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, effort);
     if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
       () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } });
     const searched = pre.searched;

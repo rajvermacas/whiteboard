@@ -384,8 +384,7 @@ function releaseHeld(t, idle = false) {
 }
 // the learner cancels a question still waiting to come in (a side question, a double-click, a popup's "draw it"):
 // its request is stopped and the answer never plays; a tab opened just for it, still empty, goes too
-// the chat box's hint: what the next question does
-const askPlaceholder = () => typeof agentArmed !== 'undefined' && agentArmed ? 'Ask, and the agent researches it first…' : 'Ask about…';
+const askPlaceholder = () => 'Ask about…';
 // ✕ Cancel under a question still waiting to come in (sendQ, and restoreInflight after a reload)
 function cancelButton(t, ub) {
   const cx = document.createElement('button'); cx.type = 'button'; cx.className = 'cancelAsk'; cx.textContent = '✕ Cancel';
@@ -606,7 +605,6 @@ $('#composer').addEventListener('submit', e => {
   const mode = submitMode; submitMode = 'fork';
   const images = takeImages();
   const extra = images.length ? { images } : {};
-  if (takeAgent()) extra.agent = true;   // 🤖 Agent was on: this question is researched first
   ask(q, mode, extra);
   // once a message is sent the keys go to the board, so Space right after plays/pauses instead of typing a space
   input.blur(); focusBoard();
