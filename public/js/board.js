@@ -291,8 +291,17 @@ function rebuild(id) {
   o.g = built.g; o.off = [0, 0]; o.bb = measure(built.g);
 }
 
+// An arrow with a free [x,y] end is drawn where it was put or not at all: bent round things it would no longer point
+// where it was meant to, and drawn over them it scribbles on them. Returns why it cannot be drawn, or null.
+const isFreeArrow = c => c.cmd === 'arrow' && (Array.isArray(c.from) || Array.isArray(c.to));
+function freeArrowBlocked(c) {
+  const hit = arrowHits(c); if (!hit.length) return null;
+  return `arrow ${c.id} was not drawn: it would land on ${hit.slice(0, 3).map(h => `${h} (${nameOf(h)})`).join(', ')} (from/to [x,y] are board units). Join drawings by id, or draw arrows inside your own picture as "a" entries of a sketch/parts`;
+}
 async function drawObject(c, run, animate) {
   if (!builders[c.cmd]) return;
+  // checked before an object with the same id is replaced, so a refused re-send leaves the old one on the board
+  if (!c._placed && isFreeArrow(c)) { const why = freeArrowBlocked(c); if (why) { c.failed = why; dlog(why); return; } }
   if (objs.has(c.id)) removeNow(c.id, false);
   else if (objs.size >= MAX_OBJECTS) return;
   if (BOXLIKE.has(c.cmd) && c.near) {
@@ -318,7 +327,8 @@ async function drawObject(c, run, animate) {
   if (BOXLIKE.has(c.cmd) && (c.x == null || c.y == null)) {
     const b = allBounds(); c.x = c.x ?? (b ? b.x : 0); c.y = c.y ?? (b ? b.y + b.height + 70 : 0); c._placed = false;
   }
-  if (c.cmd === 'arrow') routeArrow(c);
+  // arrows between drawings are routed round what is in the way, also when a saved board is redrawn
+  if (c.cmd === 'arrow') { if (!isFreeArrow(c)) routeArrow(c); c._placed = true; }
   let built = buildGroup(c); if (!built) return;
   if (BOXLIKE.has(c.cmd) && !c._placed) {
     // shift right or down (whichever is shorter) until it no longer overlaps anything
@@ -432,7 +442,8 @@ async function updateCmd(c, run, animate) {
   const merged = normalizeShape(o.cmd.cmd, { ...mergeUpdate(o.cmd, fields), cmd: o.cmd.cmd, id: c.id, _placed: true, _seed: hashStr(JSON.stringify(fields)).toString(36).slice(0, 6) });
   if (!merged) { c.failed = normalizeWhy || 'those fields do not fit this drawing'; return; }   // whiteboard_draw reports it
   merged.id = c.id;
-  if (merged.cmd === 'arrow' && !('curve' in fields)) routeArrow(merged);   // a curve the teacher set on purpose is kept
+  if (isFreeArrow(merged)) { const why = freeArrowBlocked(merged); if (why) { c.failed = why; dlog(why); return; } }
+  else if (merged.cmd === 'arrow' && !('curve' in fields)) routeArrow(merged);   // a curve the teacher set on purpose is kept
   if (animate && !instantMode() && run.gen === gen) { await ensureVisible(bbOf(o), run); await tween(220 / speed(), t => { o.g.style.opacity = 1 - t; }, run); }
   const built = buildGroup(merged); if (!built) return;
   layerObj.insertBefore(built.g, o.g); o.g.remove();

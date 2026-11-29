@@ -98,7 +98,9 @@ async function runQueue() {
     badgesSoon();
     paceShare = null; queueBusy = false;
     if (run.gen === gen || it.keep) recordCmd(it.turn, it.cmd);   // keep: finished instantly when its answer was set aside
-    if (before) it.turn.drew.add(before);
+    // a refused drawing is named in the history, so the next answer knows it is not on the board and why
+    if (it.cmd.failed) it.turn.drew.add('NOT drawn: ' + clip(it.cmd.failed, 160));
+    else if (before) it.turn.drew.add(before);
     if (it.cmd.cmd === 'erase') it.cmd.ids.forEach(i => it.turn.drew.add('erased ' + i));
     } catch (err) {
       dlog('skipped a queue item after an error:', String(err && err.stack || err).slice(0, 300), JSON.stringify(it.cmd || { say: it.say }).slice(0, 200));
@@ -174,8 +176,8 @@ Board commands (each line has "cmd"). Place things with "near" instead of guessi
 
 Pictures (pick by the shape of the idea: see PICK THE PICTURE below):
 {"cmd":"icon","id":"gpu","name":"gpu","label":"GPU","near":{"of":"q","side":"right"}}   icons: ${WB_ICONS.names.join(', ')} (plus common synonyms). Use them for every real-world thing.
-{"cmd":"sketch","id":"sk","shapes":[["e",50,62,30,22],["l",50,40,50,14],["q","M50 26 Q66 10 80 20 Q66 32 50 26"],["c",40,60,4,"fill"]],"label":"seed","near":{"of":"gpu","side":"right"}}   YOUR OWN ICON for any real thing not in the icon list, in a 100×100 box: ["r",x,y,w,h,radius] ["c",cx,cy,r] ["e",cx,cy,rx,ry] ["l",x1,y1,x2,y2] ["p",[x,y,x,y,…],closed] ["q","path with absolute M L Q C Z only"]; end an entry with "fill" to shade it. Numbers stay inside 0..100. A few simple strokes (at most 40 entries); recognisable beats detailed.
-{"cmd":"parts","id":"pt","icon":"cell","parts":[{"at":[50,50],"label":"nucleus"},{"at":[10,44],"label":"membrane"}],"label":"Animal cell"}   what a thing is made of: a big picture (an "icon", or "shapes" as in sketch) with callouts; "at" = the point in its 0..100 box
+{"cmd":"sketch","id":"sk","shapes":[["e",50,62,30,22],["l",50,40,50,14],["q","M50 26 Q66 10 80 20 Q66 32 50 26"],["c",40,60,4,"fill"]],"label":"seed","near":{"of":"gpu","side":"right"}}   YOUR OWN ICON for any real thing not in the icon list, in a 100×100 box: ["r",x,y,w,h,radius] ["c",cx,cy,r] ["e",cx,cy,rx,ry] ["l",x1,y1,x2,y2] ["a",x1,y1,x2,y2] (an arrow that is part of the picture: airflow over a wing, a force on a part) ["p",[x,y,x,y,…],closed] ["q","path with absolute M L Q C Z only"]; end an entry with "fill" to shade it. Numbers stay inside 0..100. A few simple strokes (at most 40 entries); recognisable beats detailed.
+{"cmd":"parts","id":"pt","icon":"cell","parts":[{"at":[50,50],"label":"nucleus"},{"at":[10,44],"label":"membrane"}],"label":"Animal cell"}   what a thing is made of: a big picture (an "icon", or "shapes" as in sketch) with callouts; "at" = the point in its 0..100 box. To name arrows inside your own picture (fast air above a wing, slow air below), draw them as "a" entries in its shapes and point a part at each; never place separate arrows over a drawing with [x,y] numbers from its 0..100 box
 {"cmd":"cycle","id":"cy","items":[{"label":"Evaporation","icon":"sun"},{"label":"Condensation","icon":"cloud"},"Rain","Collection"],"center":"water","highlight":[0]}   stages that repeat (water cycle, a feedback loop, the cell cycle), round a circle with arrows
 {"cmd":"venn","id":"vn","sets":["Mammals","Can fly"],"regions":{"A":["dog"],"B":["sparrow"],"AB":["bat"]}}   2-3 overlapping sets: A, B, C = only in that set; AB, AC, BC, ABC = in the overlap
 {"cmd":"pie","id":"pi","values":[55,30,15],"labels":["rent","food","fun"],"highlight":[0]}   shares of a whole ("donut":true for a ring)

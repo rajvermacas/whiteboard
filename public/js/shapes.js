@@ -87,6 +87,10 @@ function drawIconShapes(g, parts, shapes, x0, y0, S, color, r) {
     else if (sh[0] === 'c') part = roughEllipse(X(sh[1]), Y(sh[2]), sh[3] * k, sh[3] * k, r, 1.02);
     else if (sh[0] === 'e') part = roughEllipse(X(sh[1]), Y(sh[2]), sh[3] * k, sh[4] * k, r, 1.02);
     else if (sh[0] === 'l') part = `M${f1(X(sh[1]))} ${f1(Y(sh[2]))} L${f1(X(sh[3]))} ${f1(Y(sh[4]))}`;
+    else if (sh[0] === 'a') {   // an arrow inside the drawing (airflow over a wing, a force on a part)
+      const x1 = X(sh[1]), y1 = Y(sh[2]), x2 = X(sh[3]), y2 = Y(sh[4]), ang = Math.atan2(y2 - y1, x2 - x1), L = clamp(S / 9, 8, 16);
+      part = `M${f1(x1)} ${f1(y1)} L${f1(x2)} ${f1(y2)} M${f1(x2 - L * Math.cos(ang - 0.45))} ${f1(y2 - L * Math.sin(ang - 0.45))} L${f1(x2)} ${f1(y2)} L${f1(x2 - L * Math.cos(ang + 0.45))} ${f1(y2 - L * Math.sin(ang + 0.45))}`;
+    }
     else if (sh[0] === 'p') { const pts = sh[1]; part = 'M' + pts.map((v, i) => f1(i % 2 ? Y(v) : X(v))).join(' ').replace(/^(\S+ \S+)/, '$1 L') + (sh[2] === true ? ' Z' : ''); }
     else if (sh[0] === 'q') { let n = 0; part = sh[1].replace(/-?\d*\.?\d+/g, m => f1((n++ % 2 ? Y : X)(Number(m)))); }
     d += part + ' '; if (fill) fills += part + ' ';
@@ -522,7 +526,7 @@ const builders = {
     const b = bbOf(t), p = 10;
     if (c.style === 'underline') addStroke(g, parts, roughSeg(b.x - 4, b.y + b.height + 8, b.x + b.width + 4, b.y + b.height + 6, r, 2), c.color, { width: 4 });
     else if (c.style === 'box') addStroke(g, parts, roughRect(b.x - p, b.y - p, b.width + 2 * p, b.height + 2 * p, r), c.color, { width: 3.5 });
-    else addStroke(g, parts, roughEllipse(b.x + b.width / 2, b.y + b.height / 2, b.width / 2 + p + 12, b.height / 2 + p + 8, r, 1.12), c.color, { width: 3.5 });
+    else addStroke(g, parts, roughEllipse(b.x + b.width / 2, b.y + b.height / 2, b.width / 2 + p + clamp(b.width * 0.21, 12, 32), b.height / 2 + p + clamp(b.height * 0.21, 8, 32), r, 1.12), c.color, { width: 3.5 });
   },
 };
 
@@ -604,14 +608,20 @@ function textBoxes(skipId) {
 // what an arrow is routed round: the drawings, all writing (its ends' labels too) and the other arrows joining the same ends
 function arrowEnv(c) {
   const m = 8, ends = new Set([String(c.from), String(c.to)]);
+  // a free end inside a drawing points into it: that drawing (and its writing) counts as an end
+  for (const e of [c.from, c.to]) if (Array.isArray(e)) for (const o of objs.values()) if (BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id) { const b = bbOf(o); if (e[0] >= b.x && e[0] <= b.x + b.width && e[1] >= b.y && e[1] <= b.y + b.height) ends.add(o.cmd.id); }
   const pad = b => ({ x: b.x - m, y: b.y - m, width: b.width + 2 * m, height: b.height + 2 * m });
   const solid = [...objs.values()].filter(o => BOXLIKE.has(o.cmd.cmd) && o.cmd.id !== c.id).map(o => [o.cmd.id, pad(bbOf(o)), ends.has(o.cmd.id)]);
   const twins = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id && !Array.isArray(o.cmd.from) && !Array.isArray(o.cmd.to)
     && ends.has(String(o.cmd.from)) && ends.has(String(o.cmd.to))).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1]);
-  return { solid, twins, texts: textBoxes(c.id).map(([id, b]) => [id, b, ends.has(id)]) };
+  // the lines of all other arrows, so a label is never written across one
+  const lines = [...objs.values()].filter(o => o.cmd.cmd === 'arrow' && o.cmd.id !== c.id).map(o => [o.cmd.id, arrowGeometry(o.cmd)]).filter(t => t[1])
+    .map(([id, g2]) => { const n = Math.ceil(clamp(Math.hypot(g2[2][0] - g2[0][0], g2[2][1] - g2[0][1]) / 8, 20, 200)); return [id, Array.from({ length: n - 1 }, (_, k) => bezierAt(g2, (k + 1) / n))]; });
+  return { solid, twins, lines, texts: textBoxes(c.id).map(([id, b]) => [id, b, ends.has(id)]) };
 }
 // what an arrow drawn with curve `curve` (or, for a loop, on side `loop`) would run into: drawings its path crosses
-// (other than its two ends), writing under its path, and anything at all under its label (its ends' labels included).
+// (other than its two ends), writing under its path, and anything at all under its label (its ends' labels and other
+// arrows' lines included).
 // Another arrow between the same two drawings on (nearly) the same path counts too, so the two are drawn apart.
 function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow = c.loopRow) {
   const geo = arrowGeometry({ ...c, curve, loop, loopRow }); if (!geo) return [];
@@ -625,6 +635,7 @@ function arrowHits(c, curve = c.curve, loop = c.loop, env = arrowEnv(c), loopRow
   if (lb) {
     for (const [id, b, end] of env.solid) if (overlaps(lb, end ? { x: b.x + 8, y: b.y + 8, width: b.width - 16, height: b.height - 16 } : b, 0)) hit.add(id);
     for (const [id, b] of env.texts) if (overlaps(lb, b, 2)) hit.add(id);
+    for (const [id, pts] of env.lines) if (pts.some(([x, y]) => x > lb.x && x < lb.x + lb.width && y > lb.y && y < lb.y + lb.height)) hit.add(id);
   }
   const mid = bezierAt(geo, 0.5);
   for (const [id, g2] of env.twins) if (!!g2.loop === !!geo.loop && (geo.loop ? g2.loop === geo.loop && (g2.row || 0) === (geo.row || 0) : Math.hypot(bezierAt(g2, 0.5)[0] - mid[0], bezierAt(g2, 0.5)[1] - mid[1]) < 34)) hit.add(id);

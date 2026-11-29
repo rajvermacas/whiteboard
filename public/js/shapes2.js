@@ -14,7 +14,8 @@ const SET_COLORS = ['#1d6fb8', '#c48a00', '#2a8a3e'];
 const PIE_COLORS = ['#1d6fb8', '#c48a00', '#2a8a3e', '#d1382c', '#7a48c2', '#e07800', '#7d848c', '#1f2328'];
 const finite = v => typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v));
 
-// a shape list in the icons.js format ('r', 'c', 'e', 'l', 'p', 'q', each optionally ending in 'fill'), checked entry by
+// a shape list in the icons.js format ('r', 'c', 'e', 'l', 'p', 'q', each optionally ending in 'fill', plus 'a' for an
+// arrow x1,y1 → x2,y2 drawn as part of the picture), checked entry by
 // entry: returns { shapes } or { why } naming the first entry that is wrong
 function cleanShapes(list) {
   if (!Array.isArray(list) || !list.length) return { why: 'shapes must be a non-empty list like [["c",50,50,30],["l",20,80,80,80]]' };
@@ -25,8 +26,8 @@ function cleanShapes(list) {
     if (!Array.isArray(sh) || !sh.length) return { why: `${at} is not a list` };
     const fill = sh.length > 1 && sh[sh.length - 1] === 'fill', a = fill ? sh.slice(1, -1) : sh.slice(1), t = String(sh[0]);
     let s;
-    if ('rcel'.includes(t) && t.length === 1) {
-      const want = { r: [4, 5], c: [3, 3], e: [4, 4], l: [4, 4] }[t];
+    if ('rcela'.includes(t) && t.length === 1) {
+      const want = { r: [4, 5], c: [3, 3], e: [4, 4], l: [4, 4], a: [4, 4] }[t];
       if (a.length < want[0] || a.length > want[1] || !a.every(finite)) return { why: `${at} "${t}" needs ${want[0] === want[1] ? want[0] : want.join(' or ')} numbers` };
       if (!a.every(inBox)) return { why: `${at} has a number outside the 0..100 box` };
       s = [t, ...a.map(N)]; if (t === 'r' && a.length === 4) s.push(0);
@@ -40,7 +41,7 @@ function cleanShapes(list) {
       if (d.length > 800 || !/^M[\sMLQCZ\d.\-]*$/.test(d) || nums.length < 2 || nums.length % 2) return { why: `${at} "q" must be an absolute path using only M, L, Q, C and Z (x y pairs in 0..100)` };
       if (!nums.every(inBox)) return { why: `${at} has a point outside the 0..100 box` };
       s = ['q', d.replace(/-?\d*\.?\d+/g, m => String(N(m)))];
-    } else return { why: `${at} has unknown type "${t}" (use r, c, e, l, p or q)` };
+    } else return { why: `${at} has unknown type "${t}" (use r, c, e, l, a, p or q)` };
     if (fill) s.push('fill');
     out.push(s);
   }
