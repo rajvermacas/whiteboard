@@ -550,7 +550,11 @@ async function sendQ(q, opts, opened) {
     // the question shows at once, marked as waiting; the answer's bubble appears when it takes over
     turn.el.remove(); ub.classList.add('pending');
     const w = document.createElement('span'); w.className = 'wait'; ub.appendChild(w);
-    turn.held = []; turn.heldUser = { msg: userMsg, el: ub, wait: w }; turn.intro = opts.intro; turn.pulse = opts.pulse || null; turn.askedIn = askedIn;
+    // ✕ Cancel: the learner takes the question back any time before its answer takes over (chat.js cancelHeld)
+    const cx = document.createElement('button'); cx.type = 'button'; cx.className = 'cancelAsk'; cx.textContent = '✕ Cancel';
+    cx.title = 'Cancel this question: its answer is stopped and never plays'; cx.onclick = e => { e.stopPropagation(); cancelHeld(turn); };
+    ub.appendChild(cx);
+    turn.held = []; turn.heldUser = { msg: userMsg, el: ub, wait: w, cancel: cx }; turn.intro = opts.intro; turn.pulse = opts.pulse || null; turn.askedIn = askedIn;
     turn.pausedAsk = isPaused() && !scrub;   // asked while paused: the lesson stays paused until this answer plays (chat.js)
     // the note is "<what> · <time> · <tokens> · <then>"; the time and tokens are filled in live (showThinking below)
     turn.heldUser.note = turn.pausedAsk ? ['⏳ Answering…', 'the lesson stays paused until it is ready']

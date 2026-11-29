@@ -190,6 +190,17 @@ function openAskedTab(turn, title) {
   return true;
 }
 
+// a tab opened for an answer that was cancelled before it drew anything: removed (nothing is lost, nothing asks)
+function dropEmptyTab(id) {
+  const t = tabs.get(id);
+  if (!t || id === TAB_MAIN || id === activeTab || t.objs.size || t.steps.length) return;
+  const used = x => x && x.tab === id;
+  if ([...tabs.values()].some(x => x.parent === id) || [...pendingHeld].some(used) || forks.some(f => used(f.turn)) || used(liveTurn) || queue.some(it => used(it.turn))) return;
+  t.layer.remove(); tabs.delete(id);
+  dlog('tab: removed the empty tab', JSON.stringify(t.title));
+  renderTabs(); renderBadges(); saveSoon();
+}
+
 // ---- saving and loading ----
 function tabData(t) {
   const act = t.id === activeTab;

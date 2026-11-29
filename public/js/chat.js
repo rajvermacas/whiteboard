@@ -369,7 +369,7 @@ function releaseHeld(t, idle = false) {
   if (!t.held) return;                    // setting it aside woke a waiter that already took this answer over (or dropped it)
   pendingHeld.delete(t); if (waitingFor === t) waitingFor = null; renderPendingPill();
   chat.push(t.heldUser.msg, t.msg);
-  const ub = t.heldUser.el; ub.classList.remove('pending'); t.heldUser.wait.remove(); if (t.pulse) { t.pulse.remove(); t.pulse = null; }
+  const ub = t.heldUser.el; ub.classList.remove('pending'); t.heldUser.wait.remove(); if (t.heldUser.cancel) t.heldUser.cancel.remove(); if (t.pulse) { t.pulse.remove(); t.pulse = null; }
   if (!ub.isConnected) msgBox.appendChild(ub);
   ub.after(t.el); scrollChat();
   // from: the answer it was asked inside (for the way back); after a sibling, that is still the answer it was asked in
@@ -382,12 +382,22 @@ function releaseHeld(t, idle = false) {
   items.forEach(enqueue);
   saveSoon(); updateSendBtn(); kickHeads();
 }
+// the learner cancels a question still waiting to come in (a side question, a double-click, a popup's "draw it"):
+// its request is stopped and the answer never plays; a tab opened just for it, still empty, goes too
+function cancelHeld(t) {
+  if (!pendingHeld.has(t)) return;
+  dlog('user: cancelled', lab(t), t.streamDone ? '(its answer was ready)' : t.ready ? '(its answer was arriving)' : '(before its answer started)');
+  t.cancelled = true; dropHeld(t, 'cancelled');
+  if (t.abort && !t.streamDone) t.abort.abort();
+  if (t.tab) dropEmptyTab(t.tab);
+  saveSoon();
+}
 function dropHeld(t, why = 'stopped') {
   if (!pendingHeld.has(t)) return;
   dlog('background answer dropped:', lab(t), '·', why); t.dropped = true; if (waitingFor === t) waitingFor = null;
   pendingHeld.delete(t); t.held = null; renderPendingPill(); updateSendBtn(); kickHeads();   // the next in its queue may go now
   if (t.pulse) { t.pulse.remove(); t.pulse = null; }
-  if (t.heldUser) { t.heldUser.el.classList.remove('pending'); t.heldUser.wait.textContent = `✕ not opened (${why})`; }
+  if (t.heldUser) { t.heldUser.el.classList.remove('pending'); t.heldUser.wait.textContent = why === 'cancelled' ? '✕ cancelled' : `✕ not opened (${why})`; if (t.heldUser.cancel) t.heldUser.cancel.remove(); }
 }
 function renderPendingPill() {
   renderTreeSoon();
@@ -425,7 +435,7 @@ function addToTree(t, q, opts, askedIn) {
 function resetTree() { qtree.length = 0; renderTreeSoon(); }
 // what is happening to a question right now
 function nodeState(t) {
-  if (t.dropped) return { k: 'stopped', icon: '✕', text: 'not opened' };
+  if (t.dropped) return { k: 'stopped', icon: '✕', text: t.cancelled ? 'cancelled' : 'not opened' };
   if (pendingHeld.has(t)) return t.ready ? { k: 'ready', icon: '●', text: t.waitResume ? 'ready · press ▶' : 'ready · comes in next' } : { k: 'bg', icon: '⏳', text: 'answering on the side' };
   if (forks.some(f => f.turn === t)) return { k: 'waiting', icon: '⏸', text: t === (parked && parked.turn) ? 'waits · goes back here next' : 'waits' };
   if (t === liveTurn) {
