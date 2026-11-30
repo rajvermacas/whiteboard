@@ -455,13 +455,11 @@ async function readLinksFirst(q, ub, status, signal) {
     ub.appendChild(note); scrollChat();
   } catch (e) { if (signal.aborted) throw e; dlog('links: read failed', String(e)); }
 }
-// Web search when needed: the server asks the model (at low reasoning) whether the answer needs current information;
-// if so it searches (Tavily, or DuckDuckGo) while the thinking line says so, and a note under the learner's message
-// says what was searched. Returns true when the answer should get the results. Best effort: failures just skip it.
-// The planner (server, one small call on the learner's own words) decides two things before the answer: a web search,
-// whether the learner wants the answer on a new tab, and whether they asked for the research agent (and on which model).
-// A new tab is opened here, before anything is drawn, and the teacher is told it draws on it. With the agent (asked in
-// their words) there is no web search: the agent researches. Returns {searched, agent: {model, effort}|null}.
+// The planner (server, one small call on the learner's own words) decides before the answer: a web search, or the
+// research agent instead (asked for, a task to do, a claim to check, the planner unsure, a second opinion when the
+// learner asks again about the last answer, or 'facts' mode for one exact current value read at the source), and
+// whether the answer goes on a new tab. A new tab is opened here, before anything is drawn. With the agent there is no
+// web search: the agent researches. Returns {searched, agent: {model, effort, mode}|null}.
 // If the planner fails (after one retry on the server), the question fails with the reason.
 async function searchFirst(messages, model, ub, status, signal, own, turn, effort = null) {
   const slim = messages.filter(m => m.role !== 'system').slice(-12).map(m => ({ role: m.role, content: Array.isArray(m.content) ? m.content.filter(p => p && p.type === 'text') : m.content }));
@@ -469,14 +467,19 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
     .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw Object.assign(new Error((j.error && j.error.message) || 'http ' + r.status), { code: (j.error && j.error.code) || 'planner_failed' }); return j; });
   const t0 = Date.now(), plan = await post('plan');
   const asked = plan.agent && plan.agent.use;
-  dlog('web search plan:', `${plan.search ? 'search' : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
+  dlog('web search plan:', `${plan.search ? (plan.exact ? 'exact facts' : 'search') : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent${plan.agent.repeat ? ' (second opinion: asked again)' : ''} asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
   if (plan.tab && turn && openAskedTab(turn, clip(plan.tab, 40))) {
     const t = tabs.get(turn.tab), from = tabTitle(t.parent) || 'Main';
     const note = `[THIS ANSWER IS DRAWN ON ITS OWN BOARD: I asked for a new tab, so this is a new, empty tab named “${t.title}”, opened from the “${from}” board. BOARD NOW above is the “${from}” board, which stays behind: talk about it if it helps, but draw nothing there and do not use near with its ids. Start at the top-left of this empty tab, big and clear.]\n`;
     const last = messages[messages.length - 1];
     if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
   }
-  if (asked) return { searched: false, agent: agentModelFor(plan.agent, model, effort) };
+  // asked again about the same thing: the agent gives a second opinion on the teacher's earlier answer
+  if (asked) return { searched: false, agent: { ...agentModelFor(plan.agent, model, effort), mode: plan.agent.repeat ? 'second' : '' } };
+  // one exact, current value (a latest version, a count, a price): the agent reads it from the official source (facts
+  // mode: web search and fetch only), since search snippets are often out of date for these
+  // (at the agent's default level, not the teacher's: one value to read, measured at low)
+  if (plan.exact) return { searched: false, agent: { ...agentModelFor({ model: '', effort: AGENT_DEFAULT.effort }, model, effort), mode: 'facts' } };
   try {
     if (!plan || !plan.search || !(plan.queries || []).length) return { searched: false, agent: null };
     status(`🔎 Searching the web: “${plan.queries[0].slice(0, 60)}”…`);
@@ -602,7 +605,7 @@ async function sendQ(q, opts, opened) {
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
     const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
     const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, effort);
-    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
+    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, pre.agent.mode || '', ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
       () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } });
     const searched = pre.searched;
     linkStatus = ''; showThinking();

@@ -66,7 +66,7 @@ const freePort = () => new Promise((resolve, reject) => {
 
 const q = p => '"' + String(p).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';   // a path as a Seatbelt string
 const HIDDEN = ['/Users', '/Volumes', '/private/var/folders', '/private/tmp', '/private/var/tmp'];
-function profile({ dir, ports, readable }) {
+function profile({ dir, ports, readable, browse = true }) {
   // every folder above the lesson folder may be looked at (not listed or read), so the folder's path resolves
   const ancestors = []; for (let d = path.dirname(dir); d !== path.dirname(d); d = path.dirname(d)) ancestors.push(d);
   const hidden = [...HIDDEN, ...HIDDEN.map(h => '/System/Volumes/Data' + h), __dirname];
@@ -96,8 +96,7 @@ function profile({ dir, ports, readable }) {
 (deny file-read* ${hidden.map(h => `(subpath ${q(h)})`).join(' ')} (regex #"^/dev/(ttys|cu\\.|tty\\.)"))
 (allow file-read-metadata ${ancestors.map(a => `(literal ${q(a)})`).join(' ')})
 (allow file-read* ${[dir, ...readable].map(r => `(subpath ${q(r)})`).join(' ')})
-(allow file-read* file-write* (subpath ${q(BROWSE_DIR)}))
-(allow file-write* (subpath ${q(dir)}))
+${browse ? `(allow file-read* file-write* (subpath ${q(BROWSE_DIR)}))\n` : ''}(allow file-write* (subpath ${q(dir)}))
 (allow file-read* file-write* file-ioctl (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (subpath "/dev/fd")
   (literal "/dev/dtracehelper"))
 `;
@@ -138,23 +137,25 @@ function toolFolder(p) {
 
 // Everything one agent run needs: the lesson folder (made on first use), the command, arguments and environment to
 // spawn. `opencodeBin` must be an absolute path to the opencode executable.
-async function prepare({ session, agentId, permission, description, opencodeBin, apiKey, agentDir }) {
-  if (!fs.existsSync(BROWSE_BIN())) throw new Error(`browse was not found at ${BROWSE_BIN()} (the agent's browser). Install it, or point BROWSE_BIN to it.`);
+// browse: whether the agent gets its Chrome (facts mode does not: it only searches and reads pages)
+async function prepare({ session, agentId, permission, description, opencodeBin, apiKey, agentDir, browse }) {
+  if (browse && !hasBrowse()) throw new Error(`browse was not found at ${BROWSE_BIN()} (the agent's browser). Install it, or point BROWSE_BIN to it.`);
   if (!apiKey) throw new Error('the sandboxed agent needs OPENCODE_API_KEY in .env (opencode signs in with it there)');
   const dir = lessonDir(session);
   ownFolder(dir); ownFolder(BROWSE_DIR);
   const home = path.join(dir, '.home');
   const xdg = { XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'), XDG_CACHE_HOME: path.join(home, '.cache'), XDG_STATE_HOME: path.join(home, '.local', 'state') };
-  const config = { agent: { [agentId]: { mode: 'primary', description, permission } }, mcp: { servers: { browse: { type: 'local', command: [BROWSE_BIN(), 'mcp'], environment: browseEnv() } } } };
+  const config = { agent: { [agentId]: { mode: 'primary', description, permission } }, mcp: { servers: browse ? { browse: { type: 'local', command: [BROWSE_BIN(), 'mcp'], environment: browseEnv() } } : {} } };
   const port = await freePort();
   // opencode's install folder, node's, and the PATH folders under /Users (nvm's node, ~/.local/bin…)
-  const readable = new Set([toolFolder(path.dirname(path.dirname(opencodeBin))), toolFolder(path.dirname(path.dirname(process.execPath))), toolFolder(path.dirname(BROWSE_BIN()))]);
+  const readable = new Set([toolFolder(path.dirname(path.dirname(opencodeBin))), toolFolder(path.dirname(path.dirname(process.execPath)))]);
+  if (browse) readable.add(toolFolder(path.dirname(BROWSE_BIN())));
   for (const p of String(process.env.PATH || '').split(':')) if (p.startsWith('/Users/') && fs.existsSync(p)) readable.add(toolFolder(p));
   if (agentDir) readable.add(fs.realpathSync(agentDir));
   readable.delete('');
   const env = { ...xdg, HOME: home, TMPDIR: path.join(home, 'tmp'), PATH: process.env.PATH || '/usr/bin:/bin', OPENCODE_API_KEY: apiKey, OPENCODE_PASSWORD: crypto.randomBytes(24).toString('base64url'), OPENCODE_CONFIG_CONTENT: JSON.stringify(config), BOARDY_PORT: String(port), BOARDY_OPENCODE: opencodeBin, TERM: 'dumb' };
   for (const k of ['USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL']) if (process.env[k]) env[k] = process.env[k];
-  return { dir, cmd: '/usr/bin/sandbox-exec', pre: ['-p', profile({ dir, ports: [port, BROWSE_PORT()], readable: [...readable] }), '/bin/sh', '-c', SCRIPT, 'boardy-agent'], env };
+  return { dir, cmd: '/usr/bin/sandbox-exec', pre: ['-p', profile({ dir, ports: browse ? [port, BROWSE_PORT()] : [port], readable: [...readable], browse }), '/bin/sh', '-c', SCRIPT, 'boardy-agent'], env };
 }
 
 // What is left of a run: every process whose working folder is inside the lesson folder (a command the agent started
@@ -170,7 +171,8 @@ function sweep(dir) {
     resolve();
   }));
 }
-module.exports = { prepare, removeLesson, lessonDir, sweep, ROOT };
+const hasBrowse = () => fs.existsSync(BROWSE_BIN());
+module.exports = { prepare, removeLesson, lessonDir, sweep, hasBrowse, ROOT };
 
 // `node sandbox.js pair-browser`: pairs a Chrome profile with Boardy's own browse, inside the sandbox (so its relay is
 // started there). It prints a one-time code; redeem it in the browse extension of the Chrome profile kept for the agent.

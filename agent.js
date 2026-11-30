@@ -47,6 +47,37 @@ ${context ? `\nWhat the lesson is about (for context only):\n${context}\n` : ''}
 The learner's question:
 ${question}`;
 
+// facts mode (the planner found that the answer is one exact, current value): web search and fetch only, read from the
+// official source, short. Faster than a full run, and far more often right than search snippets (measured 2026-12-01:
+// 5/5 against 2/5, about 14 s against 10 s)
+const PROMPT_FACTS = (question, context) => `You are the research assistant of a whiteboard teacher. A learner asked the question below, and its answer hinges on an exact value that changes over time (a latest version, a current count, a price, a recent date). Find the current value with your web search and web fetch tools, read from the official source itself (the project's own site, release page or API, not a news article or a search snippet), and report it for the teacher to explain.
+
+Reply with findings only: the exact value first, with the URL you read it from, then at most 4 short bullet points of useful context (when it changed, what came before), each with its source. End with one line saying how sure you are. At most 150 words. No greeting, no plan.
+${context ? `\nWhat the lesson is about (for context only):\n${context}\n` : ''}
+The learner's question:
+${question}`;
+
+// second opinion (the learner asked about the same thing again: the teacher's answer did not land, or they doubt it)
+const PROMPT_SECOND = (question, context) => PROMPT(question, context).replace('\n\nReply with findings only:', `
+
+The learner has asked about this before in the lesson, and the teacher's answer (in the context below) did not settle it. Give a second opinion: check what the teacher said against the sources, say plainly what is right, what is wrong or missing, and what a clearer way to explain it would be (a different angle, an example, an analogy).
+
+Reply with findings only:`);
+
+if (!PROMPT_SECOND('q', '').includes('second opinion')) throw new Error('PROMPT_SECOND lost its instruction: PROMPT no longer has the "Reply with findings only:" line it is put before');
+
+// why the agent cannot run on this setup ('' when it can): the planner sends questions to it only when it can, and a
+// run that is asked for anyway fails with this reason. browse: the run needs the agent's Chrome (not facts mode).
+function unavailable(browse) {
+  if (!process.env.OPENCODE_API_KEY) return 'the research agent needs OPENCODE_API_KEY in .env (opencode signs in with it)';
+  // the sandbox cannot tell this computer's network addresses from others: with the app listening beyond this
+  // computer (HOST), the agent could reach it at one of them, so it does not run
+  if (!['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1')) return `the sandboxed agent only runs while Boardy listens on this computer alone (HOST is ${process.env.HOST})`;
+  if (!opencodePath()) return `opencode was not found (${BIN()}). Is it installed? OPENCODE_BIN can point to it.`;
+  if (browse && !sandbox.hasBrowse()) return 'browse (the agent\'s Chrome) was not found. Install it, or point BROWSE_BIN to it.';
+  return '';
+}
+
 // one tool step, as a short line for the learner: "web search “…”", "reading example.com/page"
 function stepLine(part) {
   const tool = String(part.tool || 'tool'), inp = (part.state && part.state.input) || {};
@@ -59,7 +90,7 @@ function stepLine(part) {
   return tool;
 }
 
-// POST /api/agent {session, model, effort, question, context} → SSE: {step:"…"} per tool step, then {done:true, text} or {error}
+// POST /api/agent {session, model, effort, question, context, mode: '' | 'facts' | 'second'} → SSE: {step:"…"} per tool step, then {done:true, text} or {error}
 async function handleAgent(req, res, readBody, agentModels) {
   let body;
   try { body = JSON.parse(await readBody(req, 200000)); } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 'invalid_request', message: 'Bad JSON' } })); }
@@ -67,6 +98,8 @@ async function handleAgent(req, res, readBody, agentModels) {
   const fail = (status, code, message) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: { code, message } })); };
   if (!question.trim()) return fail(400, 'invalid_request', 'No question');
   const session = typeof body.session === 'string' ? body.session : '';
+  const mode = body.mode == null ? '' : body.mode;
+  if (!['', 'facts', 'second'].includes(mode)) return fail(400, 'invalid_request', `unknown agent mode ${JSON.stringify(mode)}`);
   try { sandbox.lessonDir(session); } catch (e) { return fail(400, 'invalid_request', e.message); }
   let gone = false; res.on('close', () => { gone = true; });   // cancelled while it was still getting ready
   // the agent runs on OpenCode Go (opencode's own provider): the model must be one of its models
@@ -78,11 +111,9 @@ async function handleAgent(req, res, readBody, agentModels) {
   const asked = typeof body.effort === 'string' ? body.effort.toLowerCase() : '';
   const effort = nearestLevel(asked, info.efforts);
   const adjusted = asked && effort !== asked ? `${info.name || model} has no “${asked}” reasoning level, so ${effort ? `“${effort}”` : 'its default'} is used` : '';
-  // the sandbox cannot tell this computer's network addresses from others: with the app listening beyond this computer
-  // (HOST), the agent could reach it at one of them, so it does not run
-  if (!['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1')) return fail(400, 'agent_failed', `the sandboxed agent only runs while Boardy listens on this computer alone (HOST is ${process.env.HOST})`);
+  const why = unavailable(mode !== 'facts');
+  if (why) return fail(400, 'agent_failed', why);
   const opencodeBin = opencodePath();
-  if (!opencodeBin) return fail(500, 'agent_failed', `opencode was not found (${BIN()}). Is it installed? OPENCODE_BIN can point to it.`);
   // one agent at a time in a lesson's sandbox (they share its folder and opencode's home): a second one waits its turn
   const before = lessonRuns.get(session) || Promise.resolve();
   let release; const mine = new Promise(r => { release = r; });
@@ -92,10 +123,10 @@ async function handleAgent(req, res, readBody, agentModels) {
   await before;
   if (gone) return done();
   let box;
-  try { box = await sandbox.prepare({ session, agentId: AGENT_ID, permission: permission(), description: 'Whiteboard research agent, in the lesson\'s sandbox', opencodeBin, apiKey: process.env.OPENCODE_API_KEY || '', agentDir: process.env.AGENT_DIR ? path.resolve(process.env.AGENT_DIR) : '' }); }
+  try { box = await sandbox.prepare({ session, agentId: AGENT_ID, permission: mode === 'facts' ? { ...permission(), bash: 'deny', edit: 'deny', write: 'deny', task: 'deny', 'browse_*': 'deny' } : permission(), description: 'Whiteboard research agent, in the lesson\'s sandbox', opencodeBin, apiKey: process.env.OPENCODE_API_KEY || '', agentDir: process.env.AGENT_DIR ? path.resolve(process.env.AGENT_DIR) : '', browse: mode !== 'facts' }); }
   catch (e) { done(); return fail(500, 'agent_failed', 'could not prepare the sandbox: ' + e.message); }
   if (gone) return done();
-  const args = [...box.pre, '-m', `opencode-go/${model}${effort ? '#' + effort : ''}`, '--agent', AGENT_ID, '--archived', '--format', 'json', PROMPT(question, String(body.context || '').slice(0, 4000))];
+  const args = [...box.pre, '-m', `opencode-go/${model}${effort ? '#' + effort : ''}`, '--agent', AGENT_ID, '--archived', '--format', 'json', (mode === 'facts' ? PROMPT_FACTS : mode === 'second' ? PROMPT_SECOND : PROMPT)(question, String(body.context || '').slice(0, 4000))];
   let child;
   try { child = spawn(box.cmd, args, { cwd: box.dir, env: box.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }); running.add(child); }
   catch (e) { done(); return fail(500, 'agent_failed', `could not start the sandboxed agent (${e.message})`); }
@@ -163,4 +194,4 @@ function handleSandboxClear(req, res, id) {
   try { sandbox.removeLesson(id); } catch (e) { return send(400, { error: { code: 'invalid_request', message: e.message } }); }
   return send(200, { ok: true });
 }
-module.exports = { handleAgent, handleSandboxClear, nearestLevel };
+module.exports = { handleAgent, handleSandboxClear, nearestLevel, unavailable };

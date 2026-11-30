@@ -11,7 +11,7 @@ const links = require('./links');   // reads links in the learner's message (LIN
 const hex = require('./hex');   // speak a question through the running Hex app (hold E on the board)
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
 const { makeVoiceScript } = require('./voicescript');
-const { handleAgent, handleSandboxClear } = require('./agent');   // a research agent (opencode, in the lesson's sandbox) for a question, before the teacher answers
+const { handleAgent, handleSandboxClear, unavailable: agentUnavailable } = require('./agent');   // a research agent (opencode, in the lesson's sandbox) for a question, before the teacher answers
 const sandbox = require('./sandbox');   // each lesson's own folder for the agent (removed with the lesson)
 
 // ---------- .env loader (tiny, no dependency) ----------
@@ -301,8 +301,9 @@ maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
 
 // ---------- proactive web search ----------
 // Before an answer, a quick call to the same model (low reasoning), the planner, reads the learner's words and decides
-// whether to search the web, whether they asked for a new tab, and whether they asked for the research agent (and on
-// which model). It runs for every question (also when a link is read instead, or search is off: the tab and the agent
+// whether to search the web (and whether the answer is one exact current value, read by the agent at the source),
+// whether they asked for a new tab, and whether to hand the question to the research agent (asked for, a task to do, or
+// whenever it is unsure: it leans to the agent; and on which model). It runs for every question (also when a link is read instead, or search is off: the tab and the agent
 // are still its to decide); it is asked once more if it fails, then the question fails with the reason.
 // Search results go to the teacher as marked, untrusted context. WEB_SEARCH=off turns it off; Tavily is used when TAVILY_API_KEY is set, DuckDuckGo otherwise.
 const searchOn = () => links.enabled() && !/^(0|off|false|no)$/i.test(process.env.WEB_SEARCH || '');
@@ -317,7 +318,7 @@ function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.r
 const ownOf = body => typeof body.own === 'string' && body.own.trim() ? body.own.slice(0, 8000) : null;
 const lastUserText = msgs => { if (msgs.own != null) return msgs.own; for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
 const today = () => new Date().toISOString().slice(0, 10);
-const PLANNER = (models = '(none)') => `You read a learner's latest message before a whiteboard teacher answers it, and decide three things.
+const PLANNER = (models = '(none)', limits = '') => `You read a learner's latest message before a whiteboard teacher answers it, and decide three things.
 
 1. SEARCH: whether to run a web search first. Today is ${today()}. Most questions do not need one: search only when a good answer needs current or latest information that may be newer than your training or may have changed since:
 - the latest, newest, current or recent state of something: news, releases, versions, prices, availability, benchmarks, leaderboards, rankings, who leads or owns what
@@ -325,14 +326,23 @@ const PLANNER = (models = '(none)') => `You read a learner's latest message befo
 - facts about a specific product, model, library, API or company that change between versions (defaults, limits, flags, pricing, specs), when the question depends on them being up to date
 - the learner asks to look something up or check the web
 Do not search for concepts, fundamentals, how established things work (attention, transformers, hash maps, TCP, the chain rule, how React hooks work), history that is settled, arithmetic, small talk, or questions about the drawing on the board, even when they name a well-known thing. If you are unsure whether newer information matters, search.
+EXACT: when you search, also say whether the answer hinges on one exact value that changes over time and must be read from the source itself: the latest or current version number of something, a current count (stars, downloads, users), a price, a score or result, the date of a recent release, who currently holds a role. Search snippets are often out of date for these, so a research agent reads the official pages instead. Explanations, comparisons, overviews, news in general and how-to questions are not exact, even when they need a search.
 2. TAB: whether the learner wants this answer shown on a separate board (a new tab of the whiteboard). Words about WHERE to show the answer mean yes, in any wording or language: "explain it in a new tab", "do it in another tab", "show this on a fresh board", "naye tab mein samjhao", "alag board par". They mean yes even when the topic itself is about tabs, windows or apps ("what is the host window, explain it in a new tab"). A question whose subject is tabs, with no wish about where to show the answer ("how does a browser open a new tab?", "why does each tab get its own process?"), is no. When the message asks to explain or show something and names a new tab or board but you cannot tell which it is, it is yes. For yes, give a 2-4 word title for the tab (the subject, not the word "tab"); for no, give "". The tab decision never changes the search decision, and the search queries are about the subject only (never about opening tabs).
 
-3. AGENT: whether the learner wants a research agent to look into this (opencode, "the agent", "the sub-agent", "ask opencode", "cross-check with opencode", "verify it with an agent", in any wording or language). Only an explicit wish for an agent or opencode is yes; a plain "check the web" is a web search, not the agent. If they name or hint at a model, give the id from MODELS below that best fits what they said, as your best guess: people say names loosely and miss versions ("GLM 5.3" → glm-5.3, "glm flash" → glm-5.3-flash, "deepseek" or "deepseek flash" → deepseek-v4.1-flash, "kimi" → the newest kimi, "gpt" → a gpt model). Pick within the family they named, even when the version or size they said is not listed ("gpt 9" with only gpt-6 listed → the gpt model): when several fit, the newest or the one whose words match best. Only when no model of that family or maker is listed at all, give "unknown:<what they said>". If they name no model, give "". Give a reasoning level only when they ask for one: a level word about thinking ("at high", "low reasoning", "max effort", "medium") or how hard to think ("think hard" → high), as the word they meant from: none, minimal, low, medium, high, xhigh, max, even if the model does not list it (the nearest level the model has is used). Words that are part of a model's name or size ("ultra", "pro", "max" in "qwen max", "flash") are never a level. Otherwise "". For the agent, "search" is false (the agent researches instead).
+3. AGENT: whether to hand this to the research agent (opencode). It works in a sandbox of its own: it can run commands, clone and read code repositories, run and test code, install things, search the web and read many pages, and use a real browser. Use it readily, do not shy away from it. Yes:
+- when the learner asks for it, in any wording or language ("opencode", "the agent", "the sub-agent", "ask opencode", "cross-check with opencode", "verify it with an agent")
+- when the message asks for something to be done, not only explained: clone, open, inspect or check a repository, project, site, file or tool; run, try, test, install or benchmark something; read or summarise pages or documentation; verify, fact-check or cross-check a claim (also one the teacher made); research something in depth or compare current options in detail
+- whether something is true, works or holds ("is it true that…", "does X really…", "check karo", "sahi hai kya") is a claim to verify: the agent
+- when the learner asks again about what the teacher's last answer was about (the same question, reworded, "explain it again", "I still don't get it", "are you sure?", "phir se samjhao"): that answer did not land or they doubt it, so the agent gives a second opinion on it; give "repeat": true. Only for the last answer: a question about something from further back is not a repeat
+- whenever you are unsure what the learner wants done with the message, or how best to handle it: when in doubt, use the agent
+When both a web search and the agent would fit, choose the agent.
+No: explaining a concept, a fundamental or how an established thing works; questions about the drawing on the board; small talk; and a single exact current value (EXACT above handles that faster).
+If they name or hint at a model, give the id from MODELS below that best fits what they said, as your best guess: people say names loosely and miss versions ("GLM 5.3" → glm-5.3, "glm flash" → glm-5.3-flash, "deepseek" or "deepseek flash" → deepseek-v4.1-flash, "kimi" → the newest kimi, "gpt" → a gpt model). Pick within the family they named, even when the version or size they said is not listed ("gpt 9" with only gpt-6 listed → the gpt model): when several fit, the newest or the one whose words match best. Only when no model of that family or maker is listed at all, give "unknown:<what they said>". If they name no model, give "". Give a reasoning level only when they ask for one: a level word about thinking ("at high", "low reasoning", "max effort", "medium") or how hard to think ("think hard" → high), as the word they meant from: none, minimal, low, medium, high, xhigh, max, even if the model does not list it (the nearest level the model has is used). Words that are part of a model's name or size ("ultra", "pro", "max" in "qwen max", "flash") are never a level. Otherwise "". For the agent, "search" is false (the agent researches instead).
 
-MODELS (OpenCode Go id: reasoning levels):
+${limits}MODELS (OpenCode Go id: reasoning levels):
 ${models}
 
-Reply with JSON only, no other text: {"search": true or false, "queries": ["1 or 2 short web search queries in English"], "tab": "" or "<title>", "agent": {"use": true or false, "model": "", "effort": ""}}`;
+Reply with JSON only, no other text: {"search": true or false, "exact": true or false, "queries": ["1 or 2 short web search queries in English"], "tab": "" or "<title>", "agent": {"use": true or false, "repeat": true or false, "model": "", "effort": ""}}`;
 // how long one planner call may take (a reasoning model under load needs more than a few seconds)
 const PLANNER_MS = () => Number(process.env.PLANNER_TIMEOUT_MS) || 15000;
 // the models the research agent can run on (opencode only has OpenCode Go's), for the planner and /api/agent
@@ -360,8 +370,14 @@ async function planOnce(msgs, model, session, signal) {
   const q = lastUserText(msgs).slice(0, 2000);
   // the models the agent may run on, read before the planner's own time limit starts (it has its own)
   const modelsText = await agentModelsText();
+  // what this setup cannot do: the planner does not send questions there on its own (a learner who asks for the agent
+  // still gets it, and a run that cannot start fails with the reason)
+  const noAgent = agentUnavailable(true) || (searchOn() ? '' : 'web research is turned off (WEB_SEARCH)'), noFacts = agentUnavailable(false);
+  const limits = [noAgent && `THE AGENT IS NOT AVAILABLE HERE (${noAgent}): give agent "use": true only when the learner asks for the agent by name.`, noFacts && 'EXACT is not available here: always give "exact": false.'].filter(Boolean).map(l => l + '\n\n').join('');
   const listed = await agentModels().then(l => ({ ok: true, ids: new Set(l.map(m => m.id)) }), () => ({ ok: false, ids: new Set() }));
   const recent = msgs.filter(m => m.role !== 'system').slice(-5, -1).map(m => `${m.role}: ${textOf(m.content).slice(0, 400)}`).join('\n');
+  // the learner's earlier questions in this lesson (their own words), to see when they ask the same thing again
+  const asked = msgs.slice(0, -1).filter(m => m.role === 'user').map(m => ownWords(textOf(m.content)).replace(/\s+/g, ' ').trim().slice(0, 160)).filter(Boolean).slice(-10);
   const ac = new AbortController(); const stop = () => ac.abort(); signal && signal.addEventListener('abort', stop);
   if (signal && signal.aborted) ac.abort();   // stopped before it began
   const timer = setTimeout(stop, PLANNER_MS());
@@ -369,7 +385,7 @@ async function planOnce(msgs, model, session, signal) {
     const prefix = isOG(model) ? OG_PREFIX : isOR(model) ? OR_PREFIX : '';
     const up = upstreamFor(model, session + '-search');
     const body = { model: prefix ? model.slice(prefix.length) : model, stream: false, max_tokens: 1500, temperature: 0,
-      messages: [{ role: 'system', content: PLANNER(modelsText) }, { role: 'user', content: `${recent ? `Conversation so far:\n${recent}\n\n` : ''}Learner's latest message:\n${q}` }] };
+      messages: [{ role: 'system', content: PLANNER(modelsText, limits) }, { role: 'user', content: `${asked.length ? `The learner's earlier questions in this lesson:\n${asked.map(a => '- ' + a).join('\n')}\n\n` : ''}${recent ? `Conversation so far:\n${recent}\n\n` : ''}Learner's latest message:\n${q}` }] };
     if (isOR(model)) body.reasoning = { effort: 'low' }; else body.reasoning_effort = 'low';
     const r = await fetch(`${up.base}/chat/completions`, { method: 'POST', headers: up.headers, body: JSON.stringify(body), signal: ac.signal });
     if (!r.ok) throw new Error('planner HTTP ' + r.status);
@@ -379,10 +395,12 @@ async function planOnce(msgs, model, session, signal) {
     const queries = (Array.isArray(d.queries) ? d.queries : []).map(x => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 2);
     if (typeof d.search !== 'boolean') throw new Error('planner gave no search decision');
     const ag = d.agent && typeof d.agent === 'object' ? d.agent : {};
-    const agent = { use: ag.use === true, model: typeof ag.model === 'string' ? ag.model.trim().slice(0, 80) : '', effort: typeof ag.effort === 'string' ? ag.effort.trim().toLowerCase().slice(0, 12) : '' };
+    const agent = { use: ag.use === true, repeat: ag.use === true && ag.repeat === true, model: typeof ag.model === 'string' ? ag.model.trim().slice(0, 80) : '', effort: typeof ag.effort === 'string' ? ag.effort.trim().toLowerCase().slice(0, 12) : '' };
     // a model it named must be one of the list (or marked unknown, for the learner to see); a wrong id is a failed call
     if (agent.use && agent.model && !agent.model.startsWith('unknown:') && listed.ok && !listed.ids.has(agent.model)) throw new Error(`planner named a model that is not on the list: ${agent.model}`);
-    return { search: d.search && queries.length > 0 && !agent.use, queries, tab: typeof d.tab === 'string' ? d.tab.trim().slice(0, 40) : '', agent, via: 'planner' };
+    if (d.search && !agent.use && typeof d.exact !== 'boolean') throw new Error('planner gave no exact decision');
+    // exact: the answer is one current value, read by the research agent from the source (facts mode), not from snippets
+    return { search: d.search && queries.length > 0 && !agent.use, exact: d.search === true && d.exact === true && !agent.use && !noFacts, queries, tab: typeof d.tab === 'string' ? d.tab.trim().slice(0, 40) : '', agent, via: 'planner' };
   } catch (e) {
     throw ac.signal.aborted && !(signal && signal.aborted) ? new Error(`no answer in ${PLANNER_MS() / 1000}s`) : e;
   } finally { clearTimeout(timer); signal && signal.removeEventListener('abort', stop); }
@@ -440,7 +458,7 @@ async function handleSearch(req, res) {
       const key = searchKey(msgs), hit = searchCache.get(key);
       const fresh = hit && Date.now() - hit.at < 10 * 60_000;
       const got = fresh ? hit.plan : await planSearch(msgs, model, String(body.session || ''), ac.signal);
-      const plan = mayRun ? got : { ...got, search: false, queries: [] };
+      const plan = mayRun ? got : { ...got, search: false, exact: false, queries: [] };
       if (!fresh) { searchCache.set(key, { at: Date.now(), plan, found: [], block: '', done: !plan.search }); if (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value); }
       return sendJSON(res, 200, { enabled: searchOn(), ...plan });
     }

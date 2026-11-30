@@ -241,7 +241,14 @@ When the tab is open, the MCP server draws there and doesn't open a browser tab.
 
 **Links:** when your message contains links (up to 3), the server reads them before the teacher answers, so it knows what they say: the page's title, description and main text; X/Twitter posts through public post APIs (fxtwitter, then X's embed endpoints); and, when a page can't be read or says too little, Tavily extract and a web search for the link. What was read is added to your message as untrusted context, and a note under your message says what was read. Only public http(s) addresses are fetched (private and local addresses are refused, also after redirects), results are cached for 10 minutes, and `LINK_FETCH=off` turns it off.
 
-**Web search:** not every answer searches. Before each answer, a quick call to the same model (low reasoning) decides whether it needs current or latest information: the newest version or release of something, news, prices, benchmarks or leaderboards, recent events or products, details that change between versions, or when you ask it to look something up. Concepts and fundamentals (how attention works, what a hash map is), arithmetic, small talk and opening up a drawing never search. If that call fails, keyword rules ("latest", "current", "price", a recent year…) decide. The search uses Tavily when `TAVILY_API_KEY` is set (DuckDuckGo otherwise); the results go to the teacher as untrusted context, the thinking line shows *🔎 Searching the web…*, and a note under your message says which sites were found (hover for the titles). The check adds about half a second. It is always on in the app; `WEB_SEARCH=off` in `.env` turns it off.
+**Web search and the research agent:** before each answer, a quick call to the same model (low reasoning) decides how to prepare it:
+
+- **Nothing:** concepts and fundamentals (how attention works, what a hash map is), arithmetic, small talk and questions about the drawing are answered directly.
+- **Web search:** current or recent information in general (what's new in a release, news, comparisons) gets a search first. It uses Tavily when `TAVILY_API_KEY` is set (DuckDuckGo otherwise); the results go to the teacher as untrusted context, and a note under your message says which sites were found.
+- **Checking the source:** when the answer is one exact value that changes (a latest version, a star count, a price, who holds a role now), the research agent reads it from the official source instead, since search snippets are often out of date for these (about 14 s; 5 of 5 right in a test where snippets got 2 of 5).
+- **The research agent:** opencode, in the lesson's sandbox, when you ask for it ("use opencode…"), when the message asks for something to be done (clone or inspect a repo, run or test something, read docs, verify a claim), when the planner is unsure, and as a **second opinion** when you ask again about the teacher's last answer.
+
+The agent runs inside macOS's Seatbelt sandbox in `opencode-sandbox/<lesson id>/`, a folder kept for the whole lesson (🧹 Clear sandbox under the agent's row empties it; deleting the lesson removes it). There it can run commands, clone and run code, search the web and use a real Chrome through Boardy's own `browse` (pair a Chrome profile kept for the agent, signed in to nothing, with `node sandbox.js pair-browser`). It cannot read your files or write outside its folder, but it can use that Chrome, which runs outside the sandbox. It needs `OPENCODE_API_KEY`, `opencode` installed and `HOST` on this computer only; without them the planner does not send questions to it. If the planner call fails twice, the question fails with the reason. `WEB_SEARCH=off` turns off the search and the agent's automatic use.
 
 `.env` and `sessions/` are git-ignored, so your key and lessons never leave your computer.
 
@@ -250,6 +257,8 @@ When the tab is open, the MCP server draws there and doesn't open a browser tab.
 ```
 server.js             Node server: OpenCode Go proxy, sessions, Kokoro voice (optional kokoro-js dependency), board bridge for mcp.js
 links.js              reads the links in a message (page text, X posts, web search) for the teacher's context
+agent.js              the research agent: runs opencode in the lesson's sandbox and streams its steps
+sandbox.js            the agent's Seatbelt sandbox, one folder per lesson, and Boardy's own browse pairing
 mcp.js                MCP server (stdio) that lets opencode or another MCP client teach on the board
 launch.cjs            finds or starts the board server (used by mcp.js and the plugin)
 opencode-plugin/      opencode Desktop plugin: the Whiteboard side tab (gui.cjs) and board-server start (server.js)
