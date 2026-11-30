@@ -1,6 +1,24 @@
-// Speak a question: hold E on the board (or hold 🎙️ Speak) and talk; letting go sends what Hex heard to the chat,
-// the same as typing it and pressing Enter. Hold Q instead to steer: letting go sends it as ⌘/Ctrl+Enter (↪ Steer) does. Hex records and transcribes with its selected model (see hex.js).
-const mic = { state: 'idle', started: null, via: '', mode: 'fork' };   // idle → listening → transcribing → idle
+// Speak a question: hold E on the board (or hold 🎙️ Speak) and talk; the playback pauses while held. Letting go sends what
+// Hex heard to the chat, the same as typing it and pressing Enter, and plays the lesson again. Hold Q instead to steer:
+// letting go sends it as ⌘/Ctrl+Enter (↪ Steer) does. Hex records and transcribes with its selected model (see hex.js).
+const mic = { state: 'idle', started: null, via: '', mode: 'fork', heldPause: null };   // idle → listening → transcribing → idle
+// Holding to speak pauses whatever is playing (the live lesson, or a look-back playback) so the learner is not talked
+// over. It plays again once Hex has stopped recording (its stop returns the transcript, so the teacher's voice never
+// gets into it), in the same tick as the message is sent, so E goes in as a side question and Q steers. Already paused by the learner: it stays paused. A pause or play
+// the learner makes during the hold is theirs: letting go leaves it as it is. Ready side answers wait (chat.js).
+const micBusy = () => mic.state !== 'idle';
+function micHoldPause() {
+  const playing = scrub ? !!scrub.playing : liveWorking();
+  mic.heldPause = null;
+  if (!playing || isPaused()) return;
+  setPaused(true); mic.heldPause = pausedAt; dlog('dictate: playback paused while held');
+}
+function micReleasePause(why) {
+  const mine = mic.heldPause; mic.heldPause = null;
+  if (mine == null) return;
+  if (pausedAt !== mine) { dlog('dictate: the learner changed the pause during the hold: left as it is'); return; }
+  dlog('dictate: playback resumed (' + why + ')'); setPaused(false);
+}
 let micNoteTimer = 0;
 function micNote(t, err) {
   const n = $('#micNote'); clearTimeout(micNoteTimer);
@@ -21,8 +39,13 @@ async function dictation(act) {
 function dictateDown(via, mode = 'fork') {
   if (mic.state !== 'idle') return;
   mic.via = via; mic.mode = mode; micShow('listening'); dlog('user: hold', via, '→ dictate', mode === 'steer' ? '(steer)' : '');
-  mic.started = dictation('start');
-  mic.started.catch(e => { micShow('idle'); micNote(e.message, true); dlog('dictate: start failed', e.message); });
+  micHoldPause();
+  const started = mic.started = dictation('start');
+  started.catch(e => {
+    dlog('dictate: start failed', e.message);
+    if (mic.started !== started || mic.state !== 'listening') return;   // an earlier hold's start; this hold's own path reports it
+    micShow('idle'); micReleasePause('start failed'); micNote(e.message, true);
+  });
 }
 async function dictateUp() {
   if (mic.state !== 'listening') return;
@@ -31,19 +54,23 @@ async function dictateUp() {
     await mic.started;
     const { text } = await dictation('stop');
     micShow('idle');
-    if (!text) { micNote("Didn't hear anything", false); return; }
+    if (!text) { micReleasePause('nothing heard'); micNote("Didn't hear anything", false); return; }
     dlog('dictate: heard', text);
     input.value = input.value.trim() ? input.value.trim() + ' ' + text : text;
-    submitMode = mic.mode; $('#composer').requestSubmit();   // E asks (on the side while teaching), Q steers
+    // played again and sent in the same tick: nothing of the lesson moves in between, so the route sees it as it was
+    // when paused (E: a side question while it carries on, not one that holds it paused; Q: a steer)
+    micReleasePause('let go');
+    submitMode = mic.mode; $('#composer').requestSubmit();
   } catch (e) {
     if (mic.state !== 'idle') { micShow('idle'); micNote(e.message, true); }
+    micReleasePause('failed');
     dlog('dictate: failed', e.message);
   }
 }
 // the key or the window went away mid-recording (⌘-Tab, a dialog): nothing is sent
 function dictateCancel(why) {
   if (mic.state !== 'listening') return;
-  micShow('idle'); micNote('Cancelled', false); dlog('dictate: cancelled', why);
+  micShow('idle'); micReleasePause('cancelled'); micNote('Cancelled', false); dlog('dictate: cancelled', why);
   mic.started.then(() => dictation('cancel')).catch(e => micNote(e.message, true));
 }
 // letting go of the key that started it (E or Q) sends

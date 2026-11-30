@@ -357,6 +357,7 @@ function releaseHeld(t, idle = false) {
   if (unloading) { t.releasing = false; return; }
   if (!idle && !mayTakeOver(t)) { t.releasing = false; return; }   // no longer its turn (the teacher moved on): wait
   if (scrub || (tabAway && parked)) { t.releasing = false; setTimeout(() => requestRelease(t), 500); return; }   // looking back / at another tab: wait until live again
+  if (micBusy()) { t.releasing = false; setTimeout(() => requestRelease(t), 500); return; }   // the learner is speaking (hold E/Q): wait until sent
   // a side answer plays as soon as it is ready (in the order asked), whether the lesson is playing or paused, nested
   // ones too. Only answers brought back by a page reload wait for ▶: nothing may start talking on its own after a reload.
   if (isPaused() && t.restored) {

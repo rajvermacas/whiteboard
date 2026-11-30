@@ -391,7 +391,7 @@ async function streamText(model, effort, session, messages, signal, search, onDe
 const KEYS = [
   ['Lesson', [['Play / pause', ['Space'], ['S']], ['Previous step', ['←'], ['A']], ['Next step', ['→'], ['D']], ['Teach slower', ['J']], ['Normal speed', ['K']], ['Teach faster', ['L']]]],
   ['Board', [['Draw on the board yourself (on / off)', ['W']], ['Zoom to fit everything', ['T']], ['Full screen', ['F']], ['Hide / show the chat', ['C']], ['Erase the selected drawing', ['Delete']], ['Clear the selection', ['Esc']]]],
-  ['Session', [['New session', ['N']], ['Open sessions', ['O']], ['Rename this session', ['R']], ['Speak a question (hold, let go to send)', ['E']], ['Speak to steer the answer (hold, let go to steer)', ['Q']], ['Jump to the chat box', ['Tab']], ['Back to the board from chat', ['Esc']]]],
+  ['Session', [['New session', ['N']], ['Open sessions', ['O']], ['Rename this session', ['R']], ['Speak a question (hold: pauses; let go to send)', ['E']], ['Speak to steer the answer (hold: pauses; let go to steer)', ['Q']], ['Jump to the chat box', ['Tab']], ['Back to the board from chat', ['Esc']]]],
   ['Mouse', [['Pan', ['Scroll']], ['Zoom', [/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl', 'Scroll']], ['Explain what is inside a drawing', ['Double-click']], ['Ask about a drawing, or the whole board', ['Right-click']]]],
   ['Help', [['Show these shortcuts', ['?']]]],
 ];
