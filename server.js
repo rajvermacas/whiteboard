@@ -11,7 +11,8 @@ const links = require('./links');   // reads links in the learner's message (LIN
 const hex = require('./hex');   // speak a question through the running Hex app (hold E on the board)
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
 const { makeVoiceScript } = require('./voicescript');
-const { handleAgent } = require('./agent');   // a research agent (opencode, read-only) for a question, before the teacher answers   // Hinglish lines → mixed script for Maya, by a fast model
+const { handleAgent, handleSandboxClear } = require('./agent');   // a research agent (opencode, in the lesson's sandbox) for a question, before the teacher answers
+const sandbox = require('./sandbox');   // each lesson's own folder for the agent (removed with the lesson)
 
 // ---------- .env loader (tiny, no dependency) ----------
 function loadEnv(file) {
@@ -573,7 +574,12 @@ async function handleSessions(req, res, url) {
     fs.renameSync(tmp, file);
     return sendJSON(res, 200, { ok: true, updatedAt: doc.updatedAt });
   }
-  if (req.method === 'DELETE') { try { fs.unlinkSync(file); } catch {} try { fs.unlinkSync(path.join(SESS_DIR, id + '.inflight.json')); } catch {} return sendJSON(res, 200, { ok: true }); }
+  if (req.method === 'DELETE') {
+    try { fs.unlinkSync(file); } catch {} try { fs.unlinkSync(path.join(SESS_DIR, id + '.inflight.json')); } catch {}
+    // the lesson's agent sandbox goes with it
+    try { sandbox.removeLesson(id); } catch (e) { return sendJSON(res, 500, { error: { code: 'sandbox', message: 'the lesson is deleted, but its agent sandbox could not be removed: ' + e.message } }); }
+    return sendJSON(res, 200, { ok: true });
+  }
   return sendJSON(res, 405, { error: { code: 'method' } });
 }
 
@@ -755,6 +761,7 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
     if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody, agentModels);
+    if (url.pathname.startsWith('/api/agent/sandbox/') && req.method === 'DELETE') return handleSandboxClear(req, res, decodeURIComponent(url.pathname.slice('/api/agent/sandbox/'.length)));
     if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);
