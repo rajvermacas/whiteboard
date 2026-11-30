@@ -30,10 +30,10 @@ function permission() {
   const web = { '*': 'allow' };
   for (const host of ['localhost', '127.*', '0.*', '10.*', '192.168.*', '169.254.*', '[*', '*.local', '*.localhost', '*.internal', ...Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*`)])
     for (const scheme of ['http', 'https']) { web[`${scheme}://${host}`] = 'deny'; web[`${scheme}://${host}/*`] = 'deny'; web[`${scheme}://${host}:*`] = 'deny'; }
-  // browse (the agent's Chrome): not the tools that type saved passwords or run commands with them, nor the
+  // no sub-agents (each would bring its own permissions); browse (the agent's Chrome): not the tools that type saved passwords or run commands with them, nor the
   // extension's own settings
   // (web search is named: opencode asks before a web search even under '*': 'allow', and nobody is there to answer)
-  return { '*': 'allow', question: 'deny', external_directory: outside, websearch: 'allow', webfetch: web, 'browse_secrets_*': 'deny', browse_settings: 'deny' };
+  return { '*': 'allow', question: 'deny', task: 'deny', external_directory: outside, websearch: 'allow', webfetch: web, 'browse_secrets_*': 'deny', browse_settings: 'deny' };
 }
 const PROMPT = (question, context) => `You are the research assistant of a whiteboard teacher. A learner asked the question below during a lesson. Research it and report what you found, for the teacher to explain.
 
@@ -109,7 +109,7 @@ async function handleAgent(req, res, readBody, agentModels) {
   let swept = null;
   child.on('exit', () => { running.delete(child); stop(child, true); swept = sandbox.sweep(box.dir); });
   child.on('error', e => end({ error: { code: 'agent_failed', message: `could not start the sandboxed agent (${e.message})` } }));
-  child.on('close', () => { running.delete(child); (swept || Promise.resolve()).then(done); });   // a spawn error emits close, never exit
+  child.on('close', () => { running.delete(child); (swept || Promise.resolve()).then(done, done); });   // a spawn error emits close, never exit
   child.stderr.on('data', d => { errTail = (errTail + d).slice(-1500); });
   const takeLine = raw => {
       const line = raw.trim();

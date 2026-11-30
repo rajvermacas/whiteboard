@@ -161,7 +161,7 @@ async function prepare({ session, agentId, permission, description, opencodeBin,
 // and detached from its session, which a kill of its process group does not reach) is killed. Resolves when done, so
 // the lesson's next run starts only after it.
 function sweep(dir) {
-  return new Promise(resolve => execFile('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-F', 'pn', '-u', String(process.getuid())], { maxBuffer: 8e6 }, (err, out) => {
+  return new Promise(resolve => execFile('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-F', 'pn', '-u', String(process.getuid())], { maxBuffer: 8e6, timeout: 10000, killSignal: 'SIGKILL' }, (err, out) => {   // a stuck lsof never holds up the lesson's queue
     let pid = 0;
     for (const line of String(out || '').split('\n')) {
       if (line[0] === 'p') pid = Number(line.slice(1));
