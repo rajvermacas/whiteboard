@@ -450,7 +450,7 @@ async function readLinksFirst(q, ub, status, signal) {
     if (!j || !j.links || !j.links.length) return;
     dlog('links:', j.links.map(l => `${l.host} ${l.ok ? 'ok via ' + l.source + ', ' + l.chars + ' chars' : 'failed: ' + l.error}`).join(' | '));
     const note = document.createElement('span'); note.className = 'about linknote';
-    note.textContent = j.links.map(l => l.ok ? `🔗 read ${l.host}${/search/.test(l.source) && !/page|post|extract/.test(l.source) ? ' (web search only)' : ''}` : `⚠ couldn't read ${l.host}`).join(' · ');
+    note.textContent = j.links.map(l => l.note ? l.note : l.ok ? `🔗 read ${l.host}${/search/.test(l.source) && !/page|post|extract/.test(l.source) ? ' (web search only)' : ''}` : `⚠ couldn't read ${l.host}`).join(' · ');
     note.title = j.links.map(l => `${l.url}\n${l.ok ? `${l.title ? l.title + '\n' : ''}via ${l.source}` : l.error}`).join('\n\n');
     ub.appendChild(note); scrollChat();
   } catch (e) { if (signal.aborted) throw e; dlog('links: read failed', String(e)); }
