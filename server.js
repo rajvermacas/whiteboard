@@ -468,7 +468,8 @@ async function handleLinks(req, res) {
   let body;
   try { body = JSON.parse(await readBody(req, 200_000)); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request', message: 'Bad JSON' } }); }
   if (!links.enabled()) return sendJSON(res, 200, { enabled: false, links: [] });
-  const results = await links.readLinks(String(body.text || '')).catch(() => []);
+  // the same first 8000 characters /api/chat reads (ownOf), so the note never says a link was read that the teacher did not get
+  const results = await links.readLinks(String(body.text || '').slice(0, 8000)).catch(() => []);
   sendJSON(res, 200, { enabled: true, links: results.map(links.summary) });
 }
 
