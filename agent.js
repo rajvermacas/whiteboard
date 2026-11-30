@@ -30,10 +30,11 @@ function permission() {
   const web = { '*': 'allow' };
   for (const host of ['localhost', '127.*', '0.*', '10.*', '192.168.*', '169.254.*', '[*', '*.local', '*.localhost', '*.internal', ...Array.from({ length: 16 }, (_, i) => `172.${16 + i}.*`)])
     for (const scheme of ['http', 'https']) { web[`${scheme}://${host}`] = 'deny'; web[`${scheme}://${host}/*`] = 'deny'; web[`${scheme}://${host}:*`] = 'deny'; }
-  // no sub-agents (each would bring its own permissions); browse (the agent's Chrome): not the tools that type saved passwords or run commands with them, nor the
+  // sub-agents are allowed (the user's choice, 2026-12-01: they run in the same sandbox; one defined by an opencode.json
+  // in a cloned repo could skip the denies below, a risk the user accepted with browse); browse (the agent's Chrome): not the tools that type saved passwords or run commands with them, nor the
   // extension's own settings
   // (web search is named: opencode asks before a web search even under '*': 'allow', and nobody is there to answer)
-  return { '*': 'allow', question: 'deny', task: 'deny', external_directory: outside, websearch: 'allow', webfetch: web, 'browse_secrets_*': 'deny', browse_settings: 'deny' };
+  return { '*': 'allow', question: 'deny', external_directory: outside, websearch: 'allow', webfetch: web, 'browse_secrets_*': 'deny', browse_settings: 'deny' };
 }
 const PROMPT = (question, context) => `You are the research assistant of a whiteboard teacher. A learner asked the question below during a lesson. Research it and report what you found, for the teacher to explain.
 
