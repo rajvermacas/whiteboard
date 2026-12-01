@@ -26,7 +26,7 @@ const beatOut = (t, got) => {
 };
 function turnOut(t) {
   const done = t.streamDone || t.answered, got = done ? [] : lastLines(t.got, 12000);
-  return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, streamDone: !!(t.streamDone || t.answered),
+  return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, streamDone: !!(t.streamDone || t.answered), stream: done || !t.stream ? null : { id: t.stream.id, put: t.stream.put },
     parent: t.parentTurn ? t.parentTurn.key : null, steer: t.steerOf ? t.steerOf.key : null, kind: t.kind || null, tparent: t.parent ? t.parent.key : null, seq: t.seq || 0, askedTab: !!t.askedTab, ownTab: !!t.ownTab, played: !!(t.played || (t.drew && t.drew.size)), got, text: String(t.text || '').slice(-6000), drew: [...(t.drew || [])].slice(-200), depth: t.depth || null };
 }
 function inflightSnapshot() {
@@ -66,7 +66,15 @@ function inflightSave(closing = false) {
 setInterval(() => inflightSave(), 400);
 window.addEventListener('beforeunload', () => inflightSave(true));   // Safari aborts the streams before pagehide (base.js): save while they are still whole
 window.addEventListener('pagehide', () => inflightSave(true));
-// another session is opened (or a new one starts): the one being left has nothing in progress any more
+// another session is opened (or a new one starts) in the middle of an answer: what is in progress is saved like at a
+// reload, and the answers still arriving go on, held on the server (turn.keepStream: the abort that follows does not
+// end them), so coming back carries on at once with what came in meanwhile (restoreInflight)
+function inflightLeave() {
+  if (!lesson || MCP_MODE) return;
+  for (const t of [liveTurn, ...forks.map(f => f.turn), ...pendingHeld]) if (t && !t.streamDone) t.keepStream = true;
+  inflightSave(true); inflightLast = '';
+}
+// the lesson is deleted: nothing of it is in progress any more
 function inflightDrop(session) {
   if (!session || MCP_MODE) return;
   const at = Math.max(Date.now(), inflightSent + 1); inflightSent = at; inflightLast = '';
@@ -78,7 +86,7 @@ function turnIn(s, msg) {
   if (msg && s.text && s.text.trim().length > String(msg.text || '').length) msg.text = s.text.trim();
   return { msg: msg || { role: 'assistant', text: '', drew: [], meta: '', key: s.key }, q: s.q, ask: s.ask || s.q, tab: tabs.has(s.tab) ? s.tab : TAB_MAIN,
     intro: s.intro || null, aside: !!s.aside, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
-    key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, steerKey: s.steer || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, savedBeat: Array.isArray(s.beat) ? s.beat : [] };
+    key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, steerKey: s.steer || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, heldStream: s.stream && typeof s.stream.id === 'string' ? s.stream : null, savedBeat: Array.isArray(s.beat) ? s.beat : [] };
 }
 // the saved beat goes after the saved queue: the lines the continuation brings in come after it
 const itemsIn = (t, list) => [...(Array.isArray(list) ? list : []), ...(t.savedBeat || [])].map(x => !x ? null
@@ -91,7 +99,7 @@ function restoreNode(t, parent) {
   if (!t.parent && t.kind === 'side') t.kind = 'main';   // the answer it was asked in is gone: it stands alone
   qtree.push(t); dlog('tree (reloaded):', t.kind, lab(t), 'under', lab(t.parent), '· level', t.level);
 }
-async function restoreInflight() {
+async function restoreInflight(why = 'reload') {
   try {
     if (!lesson || MCP_MODE) return;
     const r = await fetch(inflightUrl(lesson.session)); if (!r.ok) return;
@@ -144,7 +152,7 @@ async function restoreInflight() {
     for (const s of d.pops || []) restorePop(s);
     showTabPops();
     if (forks.length + pendingHeld.size) {
-      const note = bubble({ role: 'system', text: '⟳ The page was reloaded in the middle of the lesson. Press ▶ (or Continue) to carry on where the teacher was.' });
+      const note = bubble({ role: 'system', text: why === 'back' ? '⟳ You left this lesson in the middle of an answer; it kept coming in meanwhile. Press ▶ (or Continue) to carry on where the teacher was.' : '⟳ The page was reloaded in the middle of the lesson. Press ▶ (or Continue) to carry on where the teacher was.' });
       note.classList.add('reloadNote');
     }
     dlog('reload: restored', forks.length, 'set-aside answer(s),', pendingHeld.size, 'waiting side answer(s),', (d.pops || []).length, 'popup(s); continuing', resume.length, 'cut-off answer(s)');
@@ -159,6 +167,13 @@ async function continueStream(t) {
   const ac = new AbortController(); t.abort = ac;
   const f = forks.find(x => x.turn === t); if (f) f.abort = ac;   // ✕ on the bar, or ■, drops it like any set-aside answer
   if (!t.held) { activeStreams++; t.counted = true; streaming = true; }
+  if (t.heldStream) {   // the server kept the answer going: read it again, taking in only what had not come in yet
+    dlog('back: reading the rest of', lab(t), 'from the server ·', t.heldStream.put, 'items came in before');
+    try { await streamAnswer([], { model: null, turn: t, run: t.run, signal: ac.signal, replay: { id: t.heldStream.id, skip: t.heldStream.put } }); }
+    catch (e) { if (!ac.signal.aborted) { dlog('back: the rest of', lab(t), 'is lost:', e.code || '', e.message || ''); bubble({ role: 'system', text: `The rest of that answer is lost (${e.message || e.code}). Ask again to hear the end.` }); } }
+    finally { t.heldStream = null; await streamEnded(t); }
+    return;
+  }
   const model = settings.model || (models[0] && models[0].id), eff = currentEffort();
   const sofar = lastLines(t.got, 12000).join('\n') || '(nothing yet)';
   dlog('reload: asking for the rest of', lab(t), '·', t.got.length, 'lines arrived before');
@@ -169,13 +184,15 @@ async function continueStream(t) {
       { role: 'user', content: '[The page was reloaded while you were answering, so your answer above was cut off there. Continue it from exactly where it stopped, in the same JSON Lines format. Do not repeat any line above and do not start over. If it was already complete, reply with just {"ok":true} (or, when your reply must be {"lines":[…]}, {"lines":[{"ok":true}]}).]' });
     await streamAnswer(messages, { model, effort: eff === 'auto' ? null : eff, run: t.run, turn: t, signal: ac.signal, continuation: true }); }
   catch (e) { if (!ac.signal.aborted) dlog('reload: could not get the rest of', lab(t), e.code || '', e.message || ''); }
-  finally {
-    if (unloading) await afterUnload();   // the page is going away: the abort is not the end of this answer (base.js)
-    if (t.counted) { activeStreams = Math.max(0, activeStreams - 1); t.counted = false; }
-    streaming = activeStreams > 0; t.streamDone = true;
-    if (t.held) { if (!t.held.length) dropHeld(t); else requestRelease(t); }
-    updateSendBtn(); renderResumeBar();
-  }
+  finally { await streamEnded(t); }
+}
+// the answer is no longer arriving (all of it came, or it was stopped)
+async function streamEnded(t) {
+  if (unloading) await afterUnload();   // the page is going away: the abort is not the end of this answer (base.js)
+  if (t.counted) { activeStreams = Math.max(0, activeStreams - 1); t.counted = false; }
+  streaming = activeStreams > 0; t.streamDone = true;
+  if (t.held) { if (!t.held.length) dropHeld(t); else requestRelease(t); }
+  updateSendBtn(); renderResumeBar();
 }
 function restorePop(s) {
   if (!s || !tabs.has(s.tab) || !Array.isArray(s.ids)) return;

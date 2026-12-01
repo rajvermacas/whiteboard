@@ -13,6 +13,14 @@ function psleep(ms) { let id; const p = new Promise(res => { let left = ms, last
 let currentItem = null, lastSay = null;
 // a spoken line needs a letter or a digit: a stray "}" or "]" (the end of a JSON object the model broke across lines)
 // would be shown in the chat and read aloud as a short noise
+// the server stops a held answer stream and forgets it (it was read to the end, or is not wanted any more)
+const dropStream = id => { fetch('/api/chat/held/' + encodeURIComponent(id), { method: 'DELETE', keepalive: true }).catch(() => {}); };
+// the newest whole sentence of the model's reasoning, cleaned of markdown, as a short glimpse of what it is weighing
+function thoughtGlimpse(text) {
+  const done = text.slice(0, Math.max(text.lastIndexOf('. '), text.lastIndexOf('.\n'), text.lastIndexOf('? '), text.lastIndexOf('! ')) + 1);
+  const s = done.split(/(?<=[.!?])\s+/).map(x => x.replace(/[*_#`>|]+/g, '').replace(/\s+/g, ' ').trim()).filter(x => x.length > 12 && /[a-z]/i.test(x)).pop();
+  return s ? clip(s, 120) : '';
+}
 const sayable = t => /[\p{L}\p{N}]/u.test(String(t));
 function enqueue(item) {
   if (item.say != null && !sayable(item.say)) { dlog('dropped a spoken line with nothing to say', JSON.stringify(item.say)); return; }
@@ -73,7 +81,9 @@ async function runQueue() {
         if (Date.now() - w0 > 44000 && !isPaused()) dlog('narration wait timed out; continuing');
         if (it.run && it.run.gen !== gen) continue;
         const guard = psleep(100000);
-        const r = await Promise.race([Voice.play(it.voice, it.from || 0), guard.then(() => { dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]);
+        // the sentence is still being turned into speech (Maya can take seconds): said under the answer after 0.4 s
+        const vt = setTimeout(() => { voicePending = true; renderTeaching(); }, 400);
+        const r = await Promise.race([Voice.play(it.voice, it.from || 0), guard.then(() => { dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]).finally(() => { clearTimeout(vt); if (voicePending) { voicePending = false; renderTeaching(); } });
         guard.cancel();
         if (it.run && it.run.gen !== gen) continue;
         dlog('say', r.duration ? r.duration.toFixed(1) + 's' : 'no audio', JSON.stringify(it.say.slice(0, 50)));
@@ -443,7 +453,7 @@ async function readLinksFirst(q, ub, status, signal) {
   const urls = (String(q).match(/\bhttps?:\/\/[^\s<>"'`]+/gi) || []).slice(0, 3);
   if (!urls.length) return;
   const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
-  status(`🔗 Reading ${[...new Set(urls.map(host))].join(', ')}…`);
+  status({ title: 'Reading the link', detail: [...new Set(urls.map(host))].join(', ') });
   try {
     const r = await fetch('/api/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: q }), signal });
     const j = r.ok ? await r.json() : null;
@@ -465,6 +475,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
   const slim = messages.filter(m => m.role !== 'system').slice(-12).map(m => ({ role: m.role, content: Array.isArray(m.content) ? m.content.filter(p => p && p.type === 'text') : m.content }));
   const post = step => fetch('/api/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model, session: lesson.session, messages: slim, step, own }) })
     .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok || j.error) throw Object.assign(new Error((j.error && j.error.message) || 'http ' + r.status), { code: (j.error && j.error.code) || 'planner_failed' }); return j; });
+  status({ title: 'Deciding how to answer', detail: 'does this need the web, the research agent, or just the teacher?' });
   const t0 = Date.now(), plan = await post('plan');
   const asked = plan.agent && plan.agent.use;
   dlog('web search plan:', `${plan.search ? (plan.exact ? 'exact facts' : 'search') : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent${plan.agent.repeat ? ' (second opinion: asked again)' : ''} asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
@@ -482,7 +493,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
   if (plan.exact) return { searched: false, agent: { ...agentModelFor({ model: '', effort: AGENT_DEFAULT.effort }, model, effort), mode: 'facts' } };
   try {
     if (!plan || !plan.search || !(plan.queries || []).length) return { searched: false, agent: null };
-    status(`🔎 Searching the web: “${plan.queries[0].slice(0, 60)}”…`);
+    status({ title: 'Searching the web', detail: `“${plan.queries[0].slice(0, 60)}”` });
     const r = await post('run');
     if (!r) return { searched: true, agent: null };
     const hits = (r.results || []).flatMap(x => x.hits || []);
@@ -581,7 +592,8 @@ async function sendQ(q, opts, opened) {
   opened(); updateSendBtn();
 
   // live "thinking" indicator so a slow reasoning model never looks frozen
-  const t0 = Date.now(); let reasoningChars = 0, contentChars = 0, linkStatus = '';
+  const t0 = Date.now(); let reasoningChars = 0, contentChars = 0, linkStatus = null, reasonTail = '', glimpse = '';
+  const tag = `${modelName(model)}${effort && effort !== 'auto' ? ' · ' + effort : ''}`;
   // a question asked in the background: its note under the question shows the time so far and the tokens received,
   // like the answer's own line does in the main chat (about 4 characters a token until the provider's count is in)
   const fmtTok = n => n > 999 ? (n / 1000).toFixed(n > 9999 ? 0 : 1) + 'k' : String(n);
@@ -589,16 +601,23 @@ async function sendQ(q, opts, opened) {
     const hu = turn.heldUser; if (!turn.held || !hu || !hu.note || !hu.wait.isConnected) return;
     const st = turn.stats, tok = done && st && st.tok ? st.tok : Math.round((reasoningChars + contentChars) / 4);
     const exact = done && st && st.tok && !st.est;
-    const head = done ? '✓ Ready' : linkStatus || hu.note[0];
+    const head = done ? '✓ Ready' : linkStatus ? statusText(linkStatus) : hu.note[0];
     hu.wait.textContent = `${head} · ${Math.round((Date.now() - t0) / 1000)}s${tok ? ` · ${exact ? '' : '≈'}${fmtTok(tok)} tokens` : ''} · ${done ? 'it plays when its turn comes' : hu.note[1]}`;
   };
-  const showThinking = () => { showHeld(); if (turn.thinking) body.textContent = linkStatus ? `${linkStatus} ${Math.round((Date.now() - t0) / 1000)}s` : `✎ Thinking… ${Math.round((Date.now() - t0) / 1000)}s${reasoningChars ? ` · reasoning ${reasoningChars > 999 ? Math.round(reasoningChars / 1000) + 'k' : reasoningChars} chars` : ''}`; };
+  // once the answer has started: its first sentence is being turned into speech (it shows when the voice starts), or
+  // the model is writing and no sentence is complete yet
+  const stage = () => {
+    const first = (currentItem && currentItem.turn === turn && currentItem.say != null ? currentItem : queue.find(x => x.turn === turn && x.say != null)) || null;
+    if (Voice.enabled() && first) return { title: 'Preparing the voice', detail: `turning “${clip(first.say, 70)}” into speech` };
+    return contentChars ? { title: 'Writing the answer', tag, detail: turn.cmds ? `${turn.cmds} drawing step${turn.cmds > 1 ? 's' : ''} planned, the first sentence is on its way` : 'composing the first sentence' } : null;
+  };
+  const showThinking = () => { showHeld(); if (turn.thinking) paintStatus(body, stage() || linkStatus || { title: 'Thinking', tag, detail: glimpse ? `“${glimpse}”` : reasoningChars ? 'working it out' : 'waiting for the model' }, Math.round((Date.now() - t0) / 1000)); };
   showThinking();
   const thinkTimer = setInterval(showThinking, 500);
 
   let modelApplied = null, failed = false, drawing = false;
   try {
-    const opts = { model, effort, run, turn, signal: myAbort.signal, onReasoning: n => { reasoningChars += n; }, onContent: n => { contentChars += n; } };
+    const opts = { model, effort, run, turn, signal: myAbort.signal, onReasoning: (n, text) => { reasoningChars += n; reasonTail = (reasonTail + text).slice(-1500); const g = thoughtGlimpse(reasonTail); if (g) glimpse = g; }, onContent: n => { contentChars += n; } };
     // links in the question: the server reads them first (the answer then gets them from its cache)
     await readLinksFirst(q, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
     // could the web help? the server decides (leaning to yes) and searches; the answer then gets the results
@@ -608,7 +627,7 @@ async function sendQ(q, opts, opened) {
     if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, pre.agent.mode || '', ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
       () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } });
     const searched = pre.searched;
-    linkStatus = ''; showThinking();
+    linkStatus = null; showThinking();
     const first = { ...opts, search: searched };
     let r1;
     // a completely empty reply (no text, no thinking) is usually a provider hiccup: retry once quietly
@@ -620,7 +639,7 @@ async function sendQ(q, opts, opened) {
         // it thought until the token limit without answering: try once more with the lowest reasoning level
         const low = lowerEffort(model, effort);
         dlog('thinking used the whole budget at', effort || 'auto', '· retrying at', low);
-        if (turn.thinking) body.textContent = `✎ Thought too long, trying again with ${low} reasoning…`;
+        linkStatus = { title: 'Thought too long', detail: `trying again with ${low} reasoning` }; showThinking();
         effort = low; opts.effort = first.effort = low; reasoningChars = 0;
         r1 = await streamAnswer(messages, first);
       } else throw e;
@@ -631,7 +650,7 @@ async function sendQ(q, opts, opened) {
     const shape = shapeOf(turn);   // decided once, before the follow-up: its own say lines cannot change it
     if ((turn.pics || 0) < (DEPTH_LIMITS[shape] || DEPTH_LIMITS.explain).minPics && !myAbort.signal.aborted && run.gen === gen) {
       dlog(`a ${shape} answer had only`, turn.pics || 0, 'pictures: asking for a drawing');
-      if (turn.thinking) { body.textContent = '✎ Drawing…'; }
+      linkStatus = { title: 'Drawing' }; showThinking();
       const follow = messages.concat(
         { role: 'assistant', content: r1.content.slice(0, 6000) || '(no answer)' },
         { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, sketch, parts, cycle, venn, pie, axes, solid, axes3d, tokens, arrows, frames, braces, schedule, graph…, whichever fit the idea) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
@@ -731,7 +750,13 @@ function itemReader(onItem) {
   };
 }
 // continuation: the rest of an answer cut off by a reload (inflight.js); there {"ok":true} means it was already complete
-async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false }) {
+// The stream is held on the server under its own id (heldstreams.js): when the browser stops reading because another
+// lesson was opened or the page reloads (turn.keepStream / unloading), the model answers on and the browser reads it all
+// again later with replay: { id, skip } (skip: the items it had already taken in). Ended any other way, it is dropped.
+async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false, replay = null }) {
+  // put: the items taken in so far, counting those before a replay (so leaving again mid-replay saves the right place)
+  const stream = { id: replay ? replay.id : uuid(), put: replay ? replay.skip : 0 }; let skip = replay ? replay.skip : 0;
+  if (turn) turn.stream = stream;
   let content = '', partial = '', jsonBuf = null, strays = 0, used = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
   let usage = null, firstT = 0;   // the provider's token count (last chunk) and when the reply started arriving
   // brace depth outside strings: >0 means the JSON object continues on the next line
@@ -757,6 +782,8 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   };
   const put = item => {
     used++;
+    if (skip > 0) { skip--; return; }   // a replay: this one was taken in before
+    stream.put++;
     if (item.say != null) {
       if (turn) turn.saidLines = (turn.saidLines || 0) + 1;
       flushBeat();
@@ -766,7 +793,8 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     } else if (beat) beat.cmds.push(item);
     else enqueue(item);
   };
-  const keepLine = l => { if (!turn || !turn.got) return; turn.got.push(l); if (turn.got.length > INFLIGHT_LINES) turn.got.splice(0, turn.got.length - INFLIGHT_LINES); };
+  const keepLine = l => { if (!turn || !turn.got || skip > 0) return;   // a replay: the lines before were kept the first time
+    turn.got.push(l); if (turn.got.length > INFLIGHT_LINES) turn.got.splice(0, turn.got.length - INFLIGHT_LINES); };
   const handleLine = rawLine => {
     let line = rawLine.trim();
     if (!line || /^```/.test(line)) return;
@@ -822,11 +850,17 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     }
   };
 
-  const res = await fetch('/api/chat', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
-    body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema(), own: turn && turn.ask && !followUp && !continuation ? String(turn.ask) : undefined }),
-  });
+  const kept = () => signal && signal.aborted && (unloading || (turn && turn.keepStream));
+  let res;
+  try {
+    res = replay ? await fetch('/api/chat/held/' + encodeURIComponent(stream.id), { signal })
+      : await fetch('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema(), own: turn && turn.ask && !followUp && !continuation ? String(turn.ask) : undefined, hold: stream.id }),
+      });
+  } catch (e) { if (!kept()) dropStream(stream.id); throw e; }
   if (!res.ok) {
+    dropStream(stream.id);
     const j = await res.json().catch(() => ({}));
     throw Object.assign(new Error((j.error && j.error.message) || res.statusText), { code: (j.error && j.error.code) || 'http_' + res.status });
   }
@@ -867,7 +901,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
       const delta = ch.delta; if (!delta) continue;
       if (!firstT && (delta.content || delta.reasoning_content || delta.reasoning)) firstT = Date.now();
       const rz = delta.reasoning_content || delta.reasoning;
-      if (typeof rz === 'string' && rz) { reasoned += rz.length; onReasoning && onReasoning(rz.length); }
+      if (typeof rz === 'string' && rz) { reasoned += rz.length; onReasoning && onReasoning(rz.length, rz); }
       if (typeof delta.content === 'string' && delta.content) {
         content += delta.content; onContent && onContent(delta.content.length);
         if (!shapeChecked) {
@@ -890,7 +924,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   if (partial.trim()) handleLine(partial);
   if (jsonBuf) { const b = jsonBuf; jsonBuf = null; try { handleLine(b); } catch {} }
   if (jsonBuf) { dlog('dropped unparsable line at the end of the answer', jsonBuf.slice(0, 160)); jsonBuf = null; }
-  } finally { if (signal && signal.aborted) { if (beat) clearTimeout(beat.timer); beat = null; if (turn) turn.beat = null; } else flushBeat(); }
+  } finally { if (signal && signal.aborted) { if (beat) clearTimeout(beat.timer); beat = null; if (turn) turn.beat = null; } else flushBeat(); if (!kept()) dropStream(stream.id); }
   if (!content.trim()) {
     throw Object.assign(new Error(''), { code: reasoned && finish === 'length' ? 'thinking_budget' : !finish && !ended ? 'cut_off' : 'empty' });
   }

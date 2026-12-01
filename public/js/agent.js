@@ -52,8 +52,8 @@ async function agentFirst(messages, q, model, effort, mode, ub, status, signal, 
   row.appendChild(cx); ub.appendChild(row); scrollChat();
   const ownCancel = ub.querySelector(':scope > .cancelAsk'); if (ownCancel) ownCancel.hidden = true;   // one Cancel while the agent works
   const facts = mode === 'facts', second = mode === 'second';
-  const what = facts ? '🤖 Checking the source' : second ? '🤖 Second opinion' : '🤖 Agent';
-  const paint = () => { txt.textContent = `${what} · ${label} · ${secs()} · ${stepNow}`; };
+  const what = facts ? 'Checking the source' : second ? 'Second opinion' : 'Research agent';
+  const paint = () => { txt.textContent = `🤖 ${what} · ${label} · ${secs()} · ${stepNow}`; };
   paint(); const tick = setInterval(paint, 500);
   const finish = text => { clearInterval(tick); cx.remove(); if (ownCancel && ownCancel.isConnected) ownCancel.hidden = false; txt.textContent = text; row.classList.add('done'); };
   dlog('agent: on', label + (facts ? ' (facts: an exact current value, read at the source)' : second ? ' (second opinion: asked again)' : ''));
@@ -68,7 +68,7 @@ async function agentFirst(messages, q, model, effort, mode, ub, status, signal, 
     throw e;
   }
   async function runAgent() {
-  status(`${what} (${label}): starting…`);
+  status({ title: what, tag: label, detail: 'starting…' });
   const res = await fetch('/api/agent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ session: lesson.session, model, effort, question: q, context, mode }) });
   if (!res.ok) {
     const j = await res.json().catch(() => ({}));
@@ -84,9 +84,9 @@ async function agentFirst(messages, q, model, effort, mode, ub, status, signal, 
       const ev = buf.slice(0, i).trim(); buf = buf.slice(i + 2);
       if (!ev.startsWith('data:')) continue;
       let j; try { j = JSON.parse(ev.slice(5)); } catch { continue; }
-      if (j.model) { label = `${modelName(j.model)}${j.effort ? ' · ' + j.effort : ''}`; if (j.adjusted) { dlog('agent:', j.adjusted); stepNow = j.adjusted; status(`${what} (${label}): ${j.adjusted}`); } paint(); }
+      if (j.model) { label = `${modelName(j.model)}${j.effort ? ' · ' + j.effort : ''}`; if (j.adjusted) { dlog('agent:', j.adjusted); stepNow = j.adjusted; status({ title: what, tag: label, detail: j.adjusted }); } paint(); }
       if (j.adjusted && !adjusted) adjusted = j.adjusted;
-      if (j.step) { steps.push(j.step); dlog('agent:', j.step); stepNow = j.step; paint(); status(`${what} (${label}): ${j.step}`); }
+      if (j.step) { steps.push(j.step); dlog('agent:', j.step); stepNow = j.step; paint(); status({ title: what, tag: label, detail: `step ${steps.length} · ${j.step}` }); }
       if (j.error) throw Object.assign(new Error(j.error.message || 'the agent failed'), { code: j.error.code || 'agent_failed' });
       if (j.done) out = j;
     }

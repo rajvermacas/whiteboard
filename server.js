@@ -12,6 +12,7 @@ const hex = require('./hex');   // speak a question through the running Hex app 
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
 const { makeVoiceScript } = require('./voicescript');
 const { handleAgent, handleSandboxClear, unavailable: agentUnavailable } = require('./agent');   // a research agent (opencode, in the lesson's sandbox) for a question, before the teacher answers
+const held = require('./heldstreams');
 const sandbox = require('./sandbox');   // each lesson's own folder for the agent (removed with the lesson)
 
 // ---------- .env loader (tiny, no dependency) ----------
@@ -248,7 +249,17 @@ async function handleChat(req, res) {
   } else if (typeof body.effort === 'string' && body.effort) payload.reasoning_effort = body.effort;
 
   const ac = new AbortController();
-  res.on('close', () => ac.abort());   // browser pressed Stop / closed tab
+  // a held answer (heldstreams.js) goes on when the browser stops reading; DELETE /api/chat/held/<id> stops it
+  const hold = body.hold == null ? null : body.hold;
+  if (hold != null && !held.validId(hold)) return sendJSON(res, 400, { error: { code: 'invalid_request', message: 'Bad hold id' } });
+  res.on('close', () => { if (!hold) ac.abort(); });   // browser pressed Stop / closed tab
+  let h = null;
+  if (hold) {   // this browser is its first reader; it reads on after the browser goes
+    try { h = held.start(hold, ac); } catch (e) { return sendJSON(res, 409, { error: { code: 'invalid_request', message: e.message } }); }
+    held.read(hold, res);
+  }
+  const failWith = (status, body) => h ? held.fail(h, status, body) : sendJSON(res, status, body);
+  try {   // a held answer always ends for its readers, even when something below throws
 
   // links in the learner's last message: read them (cached) and add what they say as clearly marked, untrusted context
   payload.messages.own = ownOf(body);   // not sent upstream: JSON.stringify leaves array properties out
@@ -270,7 +281,7 @@ async function handleChat(req, res) {
     });
   } catch (e) {
     if (ac.signal.aborted) return;
-    return sendJSON(res, 502, { error: { code: 'upstream_unreachable', message: String(e.message || e) } });
+    return failWith(502, { error: { code: 'upstream_unreachable', message: String(e.message || e) } });
   }
 
   if (!up.ok) {
@@ -278,10 +289,18 @@ async function handleChat(req, res) {
     let msg = text;
     try { const j = JSON.parse(text); msg = (j.error && (j.error.message || j.error.type)) || text; } catch {}
     const code = up.status === 429 ? 'rate_limited' : up.status === 401 || up.status === 403 ? 'not_granted' : up.status === 400 ? 'invalid_request' : 'upstream_error';
-    return sendJSON(res, up.status, { error: { code, message: String(msg).slice(0, 500) } });
+    return failWith(up.status, { error: { code, message: String(msg).slice(0, 500) } });
   }
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Model': prefix ? prefix + payload.model : payload.model, ...(structured ? { 'X-Structured': '1' } : {}) });
+  const headers = { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'Connection': 'keep-alive', 'X-Model': prefix ? prefix + payload.model : payload.model, ...(structured ? { 'X-Structured': '1' } : {}) };
+  if (h) {
+    held.open(h, headers);
+    try { for await (const chunk of up.body) held.push(h, chunk); }
+    catch (e) { if (!ac.signal.aborted) held.push(h, Buffer.from(`data: ${JSON.stringify({ error: { code: 'stream_error', message: String(e.message || e) } })}\n\n`)); }
+    held.end(h);
+    return;
+  }
+  res.writeHead(200, headers);
   try {
     for await (const chunk of up.body) {
       if (!res.write(chunk)) await new Promise(r => res.once('drain', r));
@@ -290,6 +309,10 @@ async function handleChat(req, res) {
     if (!ac.signal.aborted) res.write(`data: ${JSON.stringify({ error: { code: 'stream_error', message: String(e.message || e) } })}\n\n`);
   }
   res.end();
+  } catch (e) {
+    if (!h) throw e;
+    held.fail(h, 500, { error: { code: 'server_error', message: String(e.message || e) } });
+  } finally { if (h && !h.done) held.end(h); }
 }
 
 function upstreamFor(model, session) {
@@ -751,6 +774,11 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJSON(res, 502, { error: { code: 'upstream_error', message: String(e.message || e) }, models: [{ id: DEFAULT_MODEL, name: DEFAULT_MODEL, efforts: [] }], default: DEFAULT_MODEL }); }
     }
     if (url.pathname === '/api/chat' && req.method === 'POST') return await handleChat(req, res);
+    if (url.pathname.startsWith('/api/chat/held/')) {
+      const id = decodeURIComponent(url.pathname.slice('/api/chat/held/'.length));
+      if (req.method === 'GET') return held.read(id, res);
+      if (req.method === 'DELETE') { held.stop(id); res.writeHead(204); return res.end(); }
+    }
     if (url.pathname === '/api/links' && req.method === 'POST') return await handleLinks(req, res);
     if (url.pathname === '/api/search' && req.method === 'POST') return await handleSearch(req, res);
     if (url.pathname === '/api/tts' && req.method === 'POST') return await handleTTS(req, res);

@@ -160,7 +160,9 @@ function exitScrub(keepCamera = false) {
   showCaption(''); updateEmpty(); updateTimeline();
 }
 // Show step i. animate=false: the board as it is after step i. animate=true: everything before i, then draw i with narration.
-async function showStep(i, animate) {
+// stopAt: the step an answer was cut in is played only as far as it got: its voice stops at stopAt seconds into the
+// sentence (where it was cut) and its drawing is paced to end there.
+async function showStep(i, animate, stopAt = null) {
   if (i < 0 || i >= steps.length) return;
   enterScrub();
   gen++; if (isPaused()) setPaused(false); Voice.stop(); narrationDone = Promise.resolve(); finishTyping();
@@ -177,11 +179,12 @@ async function showStep(i, animate) {
   let narration = null;
   if (steps[i].say && Voice.enabled()) narration = Voice.play(Voice.prepare(steps[i].say));
   const started = narration ? await narration : null;
-  beginPace(started && started.duration ? started.duration : steps[i].say.length / SPEAK_CPS);
+  const cut = started && started.duration && stopAt != null && started.audio > 0 ? Math.min(1, stopAt / started.audio) : 1;
+  beginPace(started && started.duration ? started.duration * cut : steps[i].say.length / SPEAK_CPS);
   const cmds = steps[i].cmds;
   for (let j = 0; j < cmds.length; j++) { if (run.gen !== gen) break; setPaceShare(cmds.length - j); await replayRun(steps[i], cmds[j], run, true); paceShare = null; }
   if (!scrub || scrub.token !== token) { replaying = false; updateSendBtn(); return; } // a newer jump took over
-  if (run.gen === gen) { if (started) await started.done; for (let j = i + 1; j <= reach(i); j++) for (const c of steps[j].cmds) await replayRun(steps[j], c, run, false); scrub.applied = reach(i); }
+  if (run.gen === gen) { if (started) await (cut < 1 ? voiceReaches(started, stopAt) : started.done); for (let j = i + 1; j <= reach(i); j++) for (const c of steps[j].cmds) await replayRun(steps[j], c, run, false); scrub.applied = reach(i); }
   else { // stopped mid-step: finish the step instantly so the board is consistent
     const r2 = { gen };
     resetBoard(); scrub.applied = -1;
@@ -189,6 +192,12 @@ async function showStep(i, animate) {
     scrub.applied = reach(i);
   }
   replaying = false; updateSendBtn();
+}
+// the narration has got to `at` seconds into its sentence (or ended, or was stopped): it is stopped there
+async function voiceReaches(started, at) {
+  let ended = false; started.done.then(() => { ended = true; });
+  for (;;) { const p = Voice.position(); if (ended || !p || p.at >= at) break; await sleep(40); }
+  if (!ended) Voice.stop();
 }
 // Play from step i to the last step (then back to live), until stopped. Each run has an id: a newer play or step
 // takes over, and an older run that is still waiting stops itself.
@@ -199,11 +208,11 @@ async function playFrom(i, fromReplay = false) {
   scrub.playing = true; updateTimeline();
   const nav = navSteps();
   let k = nav.indexOf(i); if (k < 0) k = 0;
-  if (cutStep(nav[k])) { backToCutStep(); return; }
+  if (cutStep(nav[k])) return playCutStep(nav[k], playing);
   if (!fromReplay) await showStep(nav[k], true);
   while (playing() && k + 1 < nav.length) {
     k++;
-    if (cutStep(nav[k])) { backToCutStep(); return; }
+    if (cutStep(nav[k])) return playCutStep(nav[k], playing);
     // apply 'you' steps between teacher steps instantly, then animate the next teacher step
     await showStep(nav[k], true);
   }
@@ -211,11 +220,17 @@ async function playFrom(i, fromReplay = false) {
   if (scrub && scrub.playId === id) { scrub.playing = false; updateTimeline(); }
 }
 // The step the set-aside answer was cut in (paused, or ‹ pressed, in the middle of it): the last step, of that answer,
-// with what is left of it waiting. Playing back up to it does not play it again: the live board already shows it as
-// far as it got, so the answer carries on from there (the voice from where it stopped), paused if it was.
+// with what is left of it waiting. Playing back up to it plays it from its start as far as it got (the voice up to
+// where it stopped), then the answer carries on from there, paused if it was.
 function cutStep(i) {
   const nav = navSteps(), q = parked && parked.why === 'look' && parked.turn.parkedQ;
   return !!(q && q.length && (q[0].repeat || q[0].say == null) && i === nav[nav.length - 1] && steps[i].t === parked.turn.key);
+}
+async function playCutStep(i, playing) {
+  const q = parked.turn.parkedQ;
+  await showStep(i, true, q[0].repeat && q[0].from > 0 ? q[0].from : null);
+  if (playing() && parked && cutStep(i)) backToCutStep();
+  else if (scrub && playing()) { scrub.playing = false; updateTimeline(); }
 }
 function backToCutStep() {
   const stay = !!parked.wasPaused;
@@ -378,7 +393,7 @@ function clearLesson() {
   clearTimeout(bannerTimer); $('#backBanner').hidden = true; $('#tlLabel').textContent = '';
 }
 function applySession(d) {
-  if (lesson && d.lesson && lesson.session !== d.lesson.session) inflightDrop(lesson.session);   // leaving it: nothing in progress any more
+  if (lesson && d.lesson && lesson.session !== d.lesson.session) inflightLeave();   // leaving it: what is in progress waits for the learner to come back
   closeAllPops();
   stopAll(); liveTurn = null; scrub = null; document.body.classList.remove('scrubbing'); resetTabs(); resetBoard(); resetTree();
   steps = Array.isArray(d.steps) ? d.steps : (d.objs && d.objs.length ? [{ say: '', by: 'teacher', cmds: d.objs.map(c => ({ ...c, _placed: true })), t: 'base' }] : []);
@@ -421,6 +436,7 @@ async function resumeSession(id) {
   const d = await fetchSession(id);
   if (!d) { alert('Could not open that lesson.'); return; }
   applySession(d); sessDlg.close();
+  await restoreInflight('back');   // an answer that was in progress when it was left carries on (paused until ▶)
 }
 async function loadAll() {
   try { Object.assign(settings, JSON.parse(localStorage.getItem(LS_SET) || '{}')); } catch {}

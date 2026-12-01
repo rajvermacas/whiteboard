@@ -147,6 +147,17 @@ button { font: inherit; cursor: pointer; }
 .msg.assistant { align-self: flex-start; background: #fff; border: 1px solid #e6e8eb; border-bottom-left-radius: 4px; }
 .msg.assistant .meta { display: block; font-size: 11px; color: #9aa1a9; margin-top: 4px; }
 .msg.assistant .thinking { color: #7d848c; font-style: italic; }
+.msg.assistant .stLine { display: flex; align-items: flex-start; gap: 10px; font-style: normal; color: #374151; min-width: 220px; }
+.msg.assistant .stSpin { flex: none; width: 14px; height: 14px; margin-top: 3px; border-radius: 50%; border: 2px solid #d6e4f2; border-top-color: #1d6fb8; animation: stSpin .9s linear infinite; }
+.msg.assistant .stMain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.msg.assistant .stHead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.msg.assistant .stTitle { font-size: 13.5px; font-weight: 600; color: #1f2328; }
+.msg.assistant .stTag { font-size: 11px; font-weight: 500; color: #1d6fb8; background: #eaf2fb; border-radius: 999px; padding: 1px 8px; }
+.msg.assistant .stTime { margin-left: auto; font-size: 12px; color: #9aa1a9; font-variant-numeric: tabular-nums; }
+.msg.assistant .stDetail { font-size: 12.5px; line-height: 1.45; color: #6b7280; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.msg.assistant .stLine [hidden] { display: none; }
+@keyframes stSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .msg.assistant .stSpin { animation: none; border-top-color: #9cc3e6; } }
 .msg.assistant .teaching { display: block; margin-top: 4px; font-size: 12.5px; color: #1d6fb8; font-style: italic; }
 .msg.assistant .teaching.paused { color: #9aa1a9; }
 .msg.assistant .teaching i { font-style: normal; display: inline-block; animation: teachDot 1.2s ease-in-out infinite; }

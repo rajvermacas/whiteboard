@@ -261,7 +261,7 @@ const dlg = $('#topicDlg');
 let topicIsNew = false;
 // New session: starts at once with a default name; the first question names it (see nameSession).
 async function newSession() {
-  if (lesson) inflightDrop(lesson.session);
+  inflightLeave();
   closeAllPops();
   if (lesson && !untouched()) { saveNow(); await saveToServer(); }
   clearLesson();
@@ -304,7 +304,7 @@ $('#topicForm').addEventListener('submit', async e => {
   const next = { topic: topic.slice(0, 120) };
   if (topicIsNew || !lesson) {
     // the current lesson is already auto-saved; start a fresh one
-    if (lesson) { saveNow(); await saveToServer(); }
+    if (lesson) { inflightLeave(); saveNow(); await saveToServer(); }
     clearLesson();
     lesson = { ...next, plan: null, session: 'wbt-' + uuid() };
     sessionCreatedAt = new Date().toISOString();

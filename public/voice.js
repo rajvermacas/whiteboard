@@ -245,7 +245,7 @@ window.Voice = (() => {
     startAt(current, from);
     lastSource = isMaya() ? 'maya-server' : 'kokoro-server';
     // the duration is in lesson time (its length at 1×): the caller paces drawing and typing on the lesson clock
-    return { duration: (buf.duration - from) * g, done };
+    return { duration: (buf.duration - from) * g, audio: buf.duration, done };   // audio: the line's own length (Voice.position's seconds)
   }
   // (re)start the current line at `from` seconds into its audio, at the lesson rate
   function startAt(cur, from) {

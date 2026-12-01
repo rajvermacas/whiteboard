@@ -164,14 +164,31 @@ async function quickText(model, session, messages, signal) {
   }
   return out;
 }
+// The working line in a teacher bubble before its answer starts: a spinner, what it is doing (bold), the model as a
+// small tag, the time so far on the right and, under it, the step it is on. s is { title, tag, detail }. Built once per
+// bubble and updated in place, so the spinner keeps turning.
+function paintStatus(body, s, secs) {
+  let el = body.querySelector(':scope > .stLine');
+  if (!el) {
+    body.textContent = ''; el = document.createElement('span'); el.className = 'stLine';
+    el.innerHTML = '<span class="stSpin" aria-hidden="true"></span><span class="stMain"><span class="stHead"><span class="stTitle"></span><span class="stTag"></span><span class="stTime"></span></span><span class="stDetail"></span></span>';
+    body.appendChild(el);
+  }
+  const set = (c, t) => { const x = el.querySelector(c); if (x.textContent !== (t || '')) x.textContent = t || ''; x.hidden = !t; };
+  set('.stTitle', s.title); set('.stTag', s.tag); set('.stTime', secs + 's'); set('.stDetail', s.detail);
+}
+// the same as one line of text (the waiting note of a question asked in the background)
+const statusText = s => `${s.title}${s.tag ? ` (${s.tag})` : ''}${s.detail ? `: ${s.detail}` : ''}`;
 // "Teaching…" at the end of the live answer, with animated dots, for as long as the teacher is working (while Stop
 // shows). Not while it is still thinking (that line has its own timer) and it says "Paused" while paused.
 const teachEl = document.createElement('span'); teachEl.className = 'teaching'; teachEl.setAttribute('aria-hidden', 'true');
+let voicePending = false;   // the queue waits for a sentence's speech to be made (teacher.js)
 function renderTeaching(working = liveWorking(), paused = isPaused()) {
   const t = liveTurn, host = t && !t.held && t.el && t.el.isConnected ? t.el : null;
   if (!working || scrub || !host || t.thinking) { teachEl.remove(); return; }
-  const label = paused ? 'paused' : 'teaching';
-  if (teachEl.dataset.label !== label) { teachEl.dataset.label = label; teachEl.innerHTML = paused ? 'Paused' : 'Teaching<i>.</i><i>.</i><i>.</i>'; }
+  const label = paused ? 'paused' : voicePending ? 'voice' : 'teaching';
+  const dots = '<i>.</i><i>.</i><i>.</i>';
+  if (teachEl.dataset.label !== label) { teachEl.dataset.label = label; teachEl.innerHTML = paused ? 'Paused' : voicePending ? 'Preparing the voice' + dots : 'Teaching' + dots; }
   teachEl.classList.toggle('paused', paused);
   const meta = host.querySelector('.meta');
   if (teachEl.parentNode !== host || teachEl.nextSibling !== meta) { host.insertBefore(teachEl, meta); scrollChat(); }
