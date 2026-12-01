@@ -17,24 +17,6 @@ function agentModelFor(asked, teacherModel, teacherEffort) {
   return { model: AGENT_DEFAULT.model, effort: asked.effort || AGENT_DEFAULT.effort, why: 'default' };
 }
 
-// 🧹 Clear sandbox: removes this lesson's agent folder with everything the agent cloned or made in it (the next agent
-// question starts from an empty one). Failing says why under the button.
-function clearSandboxButton() {
-  const b = document.createElement('button'); b.type = 'button'; b.className = 'cancelAsk'; b.textContent = '🧹 Clear sandbox';
-  b.title = 'Remove everything the agent cloned or made for this lesson';
-  const session = lesson.session;
-  b.onclick = async e => {
-    e.stopPropagation();
-    if (!confirm('Remove everything the agent cloned or made for this lesson?')) return;
-    b.disabled = true;
-    const r = await fetch('/api/agent/sandbox/' + encodeURIComponent(session), { method: 'DELETE' }).catch(err => ({ ok: false, statusText: err.message }));
-    const j = r.ok ? null : await (r.json ? r.json().catch(() => ({})) : {});
-    b.textContent = r.ok ? '🧹 sandbox cleared' : `✕ could not clear the sandbox: ${(j && j.error && j.error.message) || r.statusText}`;
-    dlog('user: clear sandbox →', b.textContent);
-  };
-  return b;
-}
-
 // Run the agent for question q; on success its findings are put in front of the learner's message in `messages`.
 // While it works, a row under the question shows the model, the time so far, the step it is on and ✕ Cancel (onCancel
 // cancels the whole question: a side question as its own ✕ Cancel does, a main one like ■).
@@ -61,7 +43,6 @@ async function agentFirst(messages, q, model, effort, mode, ub, status, signal, 
     const r = await runAgent();
     finish(`${facts ? '🤖 checked at the source' : second ? '🤖 second opinion from the agent' : '🤖 researched by the agent'} (${label}) in ${secs()}: ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}${r.adjusted ? ' · ' + r.adjusted : ''}`);
     row.title = [r.adjusted, ...r.steps].filter(Boolean).join('\n') || 'no tool steps';
-    row.appendChild(clearSandboxButton());
     return r;
   } catch (e) {
     finish(signal.aborted ? `✕ agent stopped after ${secs()}` : `✕ the agent failed after ${secs()}`);

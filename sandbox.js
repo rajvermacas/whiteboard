@@ -43,7 +43,7 @@ function ownFolder(d) {
   if (!st.isDirectory() || st.isSymbolicLink()) throw new Error(`${path.basename(d)} in opencode-sandbox is not a plain folder; remove it and try again`);
 }
 
-// The lesson's sandbox is removed with everything in it (Clear sandbox, or the lesson deleted). It is first renamed
+// The lesson's sandbox is removed with everything in it, its opencode session too, when the lesson is deleted. It is first renamed
 // out of the way (only the server can write opencode-sandbox itself, so this cannot be undone by the agent), then
 // deleted in the background, after lifting the locks and permissions the agent may have set on its files.
 function removeLesson(session) {

@@ -11,7 +11,7 @@ const links = require('./links');   // reads links in the learner's message (LIN
 const hex = require('./hex');   // speak a question through the running Hex app (hold E on the board)
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
 const { makeVoiceScript } = require('./voicescript');
-const { handleAgent, handleSandboxClear, unavailable: agentUnavailable } = require('./agent');   // a research agent (opencode, in the lesson's sandbox) for a question, before the teacher answers
+const { handleAgent, unavailable: agentUnavailable } = require('./agent');   // a research agent (opencode, in the lesson's sandbox) for a question, before the teacher answers
 const held = require('./heldstreams');
 const sandbox = require('./sandbox');   // each lesson's own folder for the agent (removed with the lesson)
 
@@ -807,7 +807,6 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
     if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody, agentModels);
-    if (url.pathname.startsWith('/api/agent/sandbox/') && req.method === 'DELETE') return handleSandboxClear(req, res, decodeURIComponent(url.pathname.slice('/api/agent/sandbox/'.length)));
     if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);
