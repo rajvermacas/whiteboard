@@ -341,6 +341,7 @@ foreignObject .katex { font-size: 1em; }
 /* on the blue question bubble the dark-blue status line all but vanished: white, and a gentler pulse so it never fades out */
 .msg.user .wait { color: #fff; animation-name: waitPulseOnBlue; }
 .msg .cancelAsk { display: inline-block; margin-top: 6px; padding: 2px 10px; font: inherit; font-size: 12px; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.55); border-radius: 999px; cursor: pointer; }
+.msg .cancelAsk[hidden] { display: none; }   /* the agent row's Cancel stands in for the question's own */
 .msg .cancelAsk:hover { background: rgba(255,255,255,.28); }
 .msg .cancelAsk:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .msg .agentRun { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }

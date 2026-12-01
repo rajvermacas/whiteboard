@@ -601,7 +601,8 @@ async function sendQ(q, opts, opened) {
     const hu = turn.heldUser; if (!turn.held || !hu || !hu.note || !hu.wait.isConnected) return;
     const st = turn.stats, tok = done && st && st.tok ? st.tok : Math.round((reasoningChars + contentChars) / 4);
     const exact = done && st && st.tok && !st.est;
-    const head = done ? '✓ Ready' : linkStatus ? statusText(linkStatus) : hu.note[0];
+    // the research agent's row under the question already shows its live status: the note does not repeat it
+    const head = done ? '✓ Ready' : linkStatus && !hu.el.querySelector('.agentRun:not(.done)') ? statusText(linkStatus) : hu.note[0];
     hu.wait.textContent = `${head} · ${Math.round((Date.now() - t0) / 1000)}s${tok ? ` · ${exact ? '' : '≈'}${fmtTok(tok)} tokens` : ''} · ${done ? 'it plays when its turn comes' : hu.note[1]}`;
   };
   // once the answer has started: its first sentence is being turned into speech (it shows when the voice starts), or
