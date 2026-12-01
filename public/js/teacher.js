@@ -326,7 +326,7 @@ LANGUAGE: answer each question in the language that question is written in, judg
 function boardNow(selIds = []) {
   return `BOARD NOW (session "${lesson.topic}": just a label for this whiteboard; teach whatever the learner asks)
 ${boardSummary()}
-${outlinePrompt()}${selIds.length ? `\nTHE LEARNER SELECTED: ${selIds.map(id => `${id} (${nameOf(id)})`).join(', ')}. Work on these directly: update them, build next to them, point at them.\n` : ''}
+${outlinePrompt()}${signalsPrompt()}${notesPrompt()}${selIds.length ? `\nTHE LEARNER SELECTED: ${selIds.map(id => `${id} (${nameOf(id)})`).join(', ')}. Work on these directly: update them, build next to them, point at them.\n` : ''}
 END OF BOARD NOW
 
 `;
@@ -346,14 +346,14 @@ function historyPrompt() {
   if (!learnHist || learnHist.session !== lesson.session) throw new Error('learning history not loaded for this session');
   const ago = t => { const d = Math.round((Date.now() - Date.parse(t)) / 86400000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; };
   const rows = learnHist.sessions.map(s => `- "${s.topic}" (${ago(s.updatedAt)})${s.outline ? ` · lesson parts: ${s.outline.parts.map((x, i) => (i < s.outline.done ? '✓ ' : '· ') + x).join(', ')}` : ''}\n  asked: ${s.asked.map(q => `“${q}”`).join(' ')}${s.more ? ` (+${s.more} earlier)` : ''}`);
-  const older = chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(0, -8).filter(m => m.role === 'user' && m.text).map(m => `“${clip(m.text, 140)}”`);
+  const older = chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(0, -HIST_WINDOW).filter(m => m.role === 'user' && m.text).map(m => `“${clip(m.text, 140)}”`);
   if (!rows.length && !older.length) return '';
   return `LEARNING HISTORY (only for recommending what to learn next; otherwise ignore it)\n${rows.length ? `Other recent sessions, newest first:\n${rows.join('\n')}\n` : ''}${older.length ? `Earlier in this session the learner also asked: ${older.slice(-12).join(' ')}\n` : ''}END OF LEARNING HISTORY\n\n`;
 }
 const imagePart = url => ({ type: 'image_url', image_url: { url } });
 function buildMessages(question, selIds, inkIds = [], image = null, steer = false, aside = false, pics = []) {
   const msgs = [{ role: 'system', content: systemPrompt() }];
-  const hist = chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(-8);
+  const hist = histMsgs().slice(-HIST_WINDOW);   // older ones are in the lesson notes (memory.js)
   // the images of the latest earlier message that had some go along again (while this visit still has them in full),
   // so a follow-up about them still lets the model see them
   const lastPics = pics.length ? null : [...hist].reverse().find(m => m.role === 'user' && m.images && m.images.some(t => fullImages.has(t)));
@@ -428,14 +428,14 @@ function applyPlan(turn, plan) {
   const parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(x, 48)).filter(Boolean).slice(0, 8);
   if (parts.length < 2) return;
   const now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 8))).filter(n => n >= 1 && n <= parts.length);
+  settleOutline();
   const prev = lesson.outline, same = prev && prev.parts.length === parts.length && prev.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
-  lesson.outline = { parts, done: Math.max(same ? prev.done : 0, now.length ? Math.max(...now) : 1) };
+  const done = same ? prev.done : 0;
+  // the parts this answer teaches are only "started" until its lines have played (memory.js settleOutline)
+  // no part named: a new outline starts with part 1; the same outline is not advanced by it
+  const upTo = now.length ? Math.min(parts.length, Math.max(...now)) : same ? 0 : 1;
+  lesson.outline = { parts, done, pending: upTo > done ? { key: turn.key, upTo, lines: null } : undefined };
   saveSoon();
-}
-function outlinePrompt() {
-  const o = lesson && lesson.outline;
-  if (!o || o.done >= o.parts.length) return '';
-  return `\nLESSON IN PROGRESS (taught: ${o.done} of ${o.parts.length} parts):\n${o.parts.map((x, i) => `${i < o.done ? '✓' : '·'} ${i + 1}. ${x}`).join('\n')}\n`;
 }
 
 // Steering: a message sent mid-answer (⌘/Ctrl+Enter, ↪ Steer, hold Q). It is sent at once, in parallel, and the answer
@@ -486,6 +486,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
     if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
   }
   // asked again about the same thing: the agent gives a second opinion on the teacher's earlier answer
+  if (asked && plan.agent.repeat) { const at = turn && turn.askCtx && turn.askCtx.at; noteSignal('again', at ? at.said[at.said.length - 1] : lineNow(), q); }
   if (asked) return { searched: false, agent: { ...agentModelFor(plan.agent, model, effort), mode: plan.agent.repeat ? 'second' : '' } };
   // one exact, current value (a latest version, a count, a price): the agent reads it from the official source (facts
   // mode: web search and fetch only), since search snippets are often out of date for these
@@ -695,6 +696,7 @@ async function sendQ(q, opts, opened) {
     if (!failed && !myAbort.signal.aborted) showHeld(true);   // still waiting its turn: the final time and tokens stay
     if (turn.counted) activeStreams = Math.max(0, activeStreams - 1);
     streaming = activeStreams > 0; turn.streamDone = true;
+    if (!myAbort.signal.aborted) { outlineStreamed(turn); updateNotes(); }
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();

@@ -685,6 +685,7 @@ function ask(q, mode = 'fork', extra = {}) {
   // the lesson and the chat go on while it waits for its answer
   const at = momentOf(scrub ? scrub.i : undefined), earlier = chat.filter(m => m.role === 'user' && m.text).map(m => m.text);
   extra = { ...extra, moment: momentNote(at), at, earlier };
+  if (UNCLEAR.test(q)) noteSignal('unclear', at ? at.said[at.said.length - 1] : '', q);
   const r = askRoute(mode);
   dlog('user: asks', JSON.stringify(clip(q, 60)), '· key:', mode, '· state:', r.state, '· route:', r.how + (r.back ? ' (back to live)' : ''), '· live:', lab(liveTurn));
   // looking back: go back to the live board and pick the set-aside answer up where it was (still paused if it was

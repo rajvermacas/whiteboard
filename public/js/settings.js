@@ -239,6 +239,7 @@ let speedFlashTimer = null;
 function setLessonSpeed(r, why) {
   r = Math.round(clamp(r, LESSON_SPEED_MIN, LESSON_SPEED_MAX) * 10) / 10;
   if (r !== lessonRate) dlog(`user: ${why} → lesson speed`, fmtSpeed(r));
+  if (r < lessonRate && why !== 'load') noteSignal('slower', lineNow());   // slowed down: the lesson was going too fast there
   if (why !== 'load') { settings.lessonSpeed = r; saveSettings(); }
   setClockRate(r); Voice.setRate(r);
   $('#speedVal').textContent = fmtSpeed(r);
