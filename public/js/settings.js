@@ -270,7 +270,7 @@ async function newSession() {
   camera = { x: 0, y: 0, scale: defaultScale() }; fit(false);
   renderTitle(); renderChat(); focusBoard();
 }
-// Started by the user (button or N): put the cursor in the chat box, ready for the first question.
+// Started by the ＋ New button: put the cursor in the chat box, ready for the first question.
 $('#newBtn').onclick = async () => { await newSession(); input.focus(); };
 // Ask the selected model, in parallel with the answer, for a short title from the first question.
 async function nameSession(q, model) {

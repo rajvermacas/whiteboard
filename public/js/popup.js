@@ -442,8 +442,8 @@ document.addEventListener('keydown', e => {
   }
   // C hides / shows the chat column, so the board can fill the window
   if (k === 'c' && !typing && plain && !e.repeat && !document.body.classList.contains('embed')) { e.preventDefault(); setChatHidden(!chatHidden()); return; }
-  // N starts a new session, the same as ＋ New
-  if (k === 'n' && !typing && plain && !e.repeat) { e.preventDefault(); dlog('user: N → new session'); $('#newBtn').click(); return; }
+  // N starts a new session like ＋ New, but leaves focus on the board (newSession focuses it) so shortcuts keep working
+  if (k === 'n' && !typing && plain && !e.repeat) { e.preventDefault(); dlog('user: N → new session'); newSession(); return; }
   // O opens the sessions list, the same as the Sessions button
   if (k === 'o' && !typing && plain && !e.repeat) { e.preventDefault(); dlog('user: O → open sessions'); $('#sessionsBtn').click(); return; }
   // R renames this session (the same as clicking its title)
