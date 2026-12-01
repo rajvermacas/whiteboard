@@ -538,7 +538,7 @@ async function sendQ(q, opts, opened) {
   }
   // steers of the same answer still waiting: this one comes after them, so it is answered knowing what they asked
   const before = opts.steerOf ? [...pendingHeld].filter(x => x.steerOf === opts.steerOf).map(x => `“${x.ask}”`) : [];
-  const asked = (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + q;
+  const asked = (opts.moment || '') + (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + q;
   const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
   const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined };
@@ -548,7 +548,7 @@ async function sendQ(q, opts, opened) {
   if (image) { const im = document.createElement('img'); im.src = image; im.className = 'thumb'; im.alt = 'your sketch'; ub.appendChild(im); }
   const am = { role: 'assistant', text: '', drew: [], meta: '', ...tabTag };
   if (!held) chat.push(am);
-  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, aside: !!opts.aside, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
+  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
   turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
   am.key = turn.key;   // links the chat message to its answer (a reload finds it again)
   // its place in the order (order.js): a question belongs to the answer that was playing when it was asked; a steer
@@ -626,7 +626,7 @@ async function sendQ(q, opts, opened) {
     const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
     const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, effort);
     if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, pre.agent.mode || '', ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
-      () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } });
+      () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } }, turn.askCtx);
     const searched = pre.searched;
     linkStatus = null; showThinking();
     const first = { ...opts, search: searched };

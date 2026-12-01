@@ -681,6 +681,10 @@ function ask(q, mode = 'fork', extra = {}) {
   // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
   // left waiting for it (a waiting answer holds off while the pen is on)
   if (penMode) { dlog('user: asks with the pen on → pen down'); setPen(false); }
+  // where the lesson was, and the questions asked before this one: taken now (before a look-back is left below), as
+  // the lesson and the chat go on while it waits for its answer
+  const at = momentOf(scrub ? scrub.i : undefined), earlier = chat.filter(m => m.role === 'user' && m.text).map(m => m.text);
+  extra = { ...extra, moment: momentNote(at), at, earlier };
   const r = askRoute(mode);
   dlog('user: asks', JSON.stringify(clip(q, 60)), '· key:', mode, '· state:', r.state, '· route:', r.how + (r.back ? ' (back to live)' : ''), '· live:', lab(liveTurn));
   // looking back: go back to the live board and pick the set-aside answer up where it was (still paused if it was

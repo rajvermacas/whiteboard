@@ -64,7 +64,10 @@ ${question}`;
 // second opinion (the learner asked about the same thing again: the teacher's answer did not land, or they doubt it)
 const PROMPT_SECOND = (question, context) => PROMPT(question, context).replace('\n\nReply with findings only:', `
 
-The learner has asked about this before in the lesson, and the teacher's answer (in the context below) did not settle it. Give a second opinion: check what the teacher said against the sources, say plainly what is right, what is wrong or missing, and what a clearer way to explain it would be (a different angle, an example, an analogy).
+This is a second opinion. The learner is asking again about the teacher's answer described in the context below (the question it answered, the lines the teacher really said and the line the learner asked at, or, when the learner asked before any line was said, the teacher's last answer): asking again means it did not land, or they doubt it. Work in this order:
+1. From the learner's wording and their earlier questions, say in one line what exactly they are missing or doubting (which step, term or claim), and what answer they are expecting.
+2. Check what the teacher said against the sources: what is right, what is wrong, and what is missing.
+3. Give the clearer explanation the learner needs for that one thing: a different angle from the teacher's, with a concrete worked example (real numbers, a real case) or an analogy, in a few short steps.
 
 Reply with findings only:`);
 

@@ -17,14 +17,35 @@ function agentModelFor(asked, teacherModel, teacherEffort) {
   return { model: AGENT_DEFAULT.model, effort: asked.effort || AGENT_DEFAULT.effort, why: 'default' };
 }
 
+// What the agent is told about the lesson (what a "cross-check" or a second opinion checks), from what was taken when the
+// question was asked (asked: { at: momentOf then, earlier: the learner's questions before it }): the answer the learner
+// was in, with the question it answered and the lines really said in it up to the one they asked at (the newest kept
+// when it is long), the board, then their earlier questions (asking again shows what did not land). Asked before
+// anything was said (at null): the teacher's last answer as stored in the chat. Least needed last: the cap cuts there
+// clip keeps whitespace in one line; the agent's context keeps its lines and sections
+const clipText = (v, n) => { const t = String(v || '').trim(); return t.length <= n ? t : t.slice(0, n - 1) + '…'; };
+function agentContext(asked, board) {
+  const at = asked.at, node = at && qtree.find(n => n.key === at.key);
+  let answer = '';
+  if (at) {
+    const lines = at.said.map((l, i) => `${i + 1}. ${l}`), kept = [];
+    for (let i = lines.length - 1, n = 0; i >= 0 && n + lines[i].length <= 2000; n += lines[i].length + 1, i--) kept.unshift(lines[i]);
+    if (!kept.length) kept.push(clipText(lines[lines.length - 1], 2000));
+    answer = `THE ANSWER THE LEARNER WAS IN WHEN THEY ASKED${node ? `\nIt answered the learner's question: “${clip(node.q, 300)}”` : ''}\nWhat the teacher said in it, in order, up to where the learner asked${kept.length < lines.length ? ` (lines 1-${lines.length - kept.length} left out)` : ''}:\n${kept.join('\n')}\nThe learner asked at line ${at.said.length}${at.drawn.length ? `, while the board drew ${at.drawn.join(', ')}` : ''}. "It", "this" or "that" in their question most likely mean that point.`;
+  } else {
+    const last = (chat.filter(m => m.role === 'assistant' && m.text).pop() || {}).text || '';
+    if (last) answer = `THE TEACHER'S LAST ANSWER${last.length > 1500 ? ' (its start left out)' : ''}\n${last.length > 1500 ? '…' + last.slice(-1499).trim() : last.trim()}`;   // its end is where the learner was
+  }
+  const earlier = asked.earlier.slice(-4).reverse().map(t => `- ${clip(t, 120)}`).join('\n');   // the newest first: a repeat says most
+  return [`LESSON: ${lesson.topic || ''}`, answer, board && `THE BOARD NOW\n${board}`, earlier && `THE LEARNER'S EARLIER QUESTIONS IN THIS LESSON (newest first)\n${earlier}`].filter(Boolean).join('\n\n');
+}
+
 // Run the agent for question q; on success its findings are put in front of the learner's message in `messages`.
 // While it works, a row under the question shows the model, the time so far, the step it is on and ✕ Cancel (onCancel
 // cancels the whole question: a side question as its own ✕ Cancel does, a main one like ■).
-async function agentFirst(messages, q, model, effort, mode, ub, status, signal, tabId, onCancel) {
-  // the lesson, the teacher's last answer (what a "cross-check" checks) and the board, for context
-  const said = (chat.filter(m => m.role === 'assistant' && m.text).pop() || {}).text || '';
-  const board = withTab(tabs.has(tabId) ? tabId : activeTab, () => objs.size ? clip(boardSummary(), 1200) : '');   // the board the question belongs to
-  const context = clip(`Lesson: ${lesson.topic || ''}${said ? `\nThe teacher's last answer: ${clip(said, 1500)}` : ''}\n${board}`, 3200);
+async function agentFirst(messages, q, model, effort, mode, ub, status, signal, tabId, onCancel, asked) {
+  const board = withTab(tabs.has(tabId) ? tabId : activeTab, () => objs.size ? clipText(boardSummary(), 900) : '');   // the board the question belongs to
+  const context = clipText(agentContext(asked, board), 3950);   // the server takes up to 4000
   let label = `${modelName(model)}${effort ? ' · ' + effort : ''}`, stepNow = 'starting…';
   const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000) + 's';
   const row = document.createElement('div'); row.className = 'agentRun';

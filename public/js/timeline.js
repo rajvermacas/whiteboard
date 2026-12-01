@@ -129,6 +129,25 @@ function trimSteps() {
   let total = steps.reduce((n, st) => n + st.cmds.length, 0);
   while (total > 5000 && steps.length > 2) { const a = steps.shift(); steps[0].cmds = a.cmds.concat(steps[0].cmds); total = steps.reduce((n, st) => n + st.cmds.length, 0); }
 }
+// Where the lesson was at step `at` (the live end, or the step being looked back at), for a question asked there: the
+// answer it was in (key), the lines said so far in it, the last being the one it was on, and what was drawn with that
+// line. This is what was really played, not what the answer holds further on. null: nothing has been said yet
+function momentOf(at = steps.length - 1) {
+  let i = Math.min(at, steps.length - 1);
+  while (i >= 0 && !(steps[i].by === 'teacher' && steps[i].say)) i--;
+  if (i < 0) return null;
+  const key = steps[i].t, said = [];
+  for (let j = 0; j <= i; j++) if (steps[j].t === key && steps[j].by === 'teacher' && steps[j].say) said.push(steps[j].say);
+  const ids = [];
+  for (let j = i; j < steps.length && (j === i || !steps[j].say) && steps[j].t === key; j++) for (const c of steps[j].cmds) if (c.id && !ids.includes(c.id)) ids.push(c.id);
+  return { key, said, drawn: ids.filter(id => objs.has(id)).slice(0, 8).map(id => `${id} “${nameOf(id)}”`) };
+}
+// the same, told to the teacher with the question, so "it", "this" or "that" in it can be read against that point
+function momentNote(m) {
+  if (!m) return '';
+  const earlier = m.said.slice(-7, -1);
+  return `[Where the lesson was when I asked: ${earlier.length ? `you had said “${earlier.join(' ')}” and then ` : 'you '}were on the line “${m.said[m.said.length - 1]}”${m.drawn.length ? `, drawing ${m.drawn.join(', ')}` : ''}. When my question says it, this, that or here, I mean that point (that line and what was drawn with it), unless I say otherwise.] `;
+}
 function recordSay(turn, say) { steps.push({ say, by: 'teacher', cmds: [], t: turn.key }); trimSteps(); updateTimeline(); }
 function recordCmd(turn, c) {
   let st = steps[steps.length - 1];
