@@ -373,9 +373,10 @@ function releaseHeld(t, idle = false) {
   if (!t.held) return;
   if (unloading) { t.releasing = false; return; }
   if (!idle && !mayTakeOver(t)) { t.releasing = false; return; }   // no longer its turn (the teacher moved on): wait
-  // looking back / at another tab: wait until live again; the learner is speaking (hold E/Q): wait until sent. One wait
-  // per question, checked every 500 ms; it asks to take over again only once the learner is done
-  const blocked = () => scrub || (tabAway && parked) || micBusy();
+  // looking back / at another tab: wait until live again; the learner is speaking (hold E/Q): wait until sent; the
+  // learner is drawing (pen on): wait until the pen is put down. One wait per question, checked every 500 ms; it asks
+  // to take over again only once the learner is done
+  const blocked = () => scrub || (tabAway && parked) || micBusy() || penMode;
   if (blocked()) {
     t.releasing = false;
     const check = () => { if (!t.held) { t.retryTimer = null; return; } if (blocked()) { t.retryTimer = setTimeout(check, 500); return; } t.retryTimer = null; requestRelease(t); };
@@ -677,6 +678,9 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
+  // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
+  // left waiting for it (a waiting answer holds off while the pen is on)
+  if (penMode) { dlog('user: asks with the pen on → pen down'); setPen(false); }
   const r = askRoute(mode);
   dlog('user: asks', JSON.stringify(clip(q, 60)), '· key:', mode, '· state:', r.state, '· route:', r.how + (r.back ? ' (back to live)' : ''), '· live:', lab(liveTurn));
   // looking back: go back to the live board and pick the set-aside answer up where it was (still paused if it was

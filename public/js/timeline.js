@@ -60,6 +60,9 @@ async function showAttach() {
 }
 $('#attachX').onclick = () => { inkSinceAsk.clear(); showAttach(false); renderChips(); };
 function setPen(on) {
+  // the pen is put down mid-stroke (a question sent, ✓, W, a tab switch): the stroke ends here and is kept, so it goes
+  // with the question being sent rather than with the next one
+  if (!on && gesture && (gesture.mode === 'ink' || gesture.mode === 'rub')) for (const id of [...pointers.keys()]) endPointer({ pointerId: id, type: 'pointercancel' });
   penMode = on; svg.classList.toggle('penMode', on); if (!on) showAttach(); else $('#attach').hidden = true;
   $('#penBtn').setAttribute('aria-pressed', on); $('#penBar').hidden = !on;
   if (on) setSelection([]); else setRubber(false);
