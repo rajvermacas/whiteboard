@@ -348,7 +348,7 @@ function continueParked() {
 // lesson is set aside like a question asked while paused, the answer is shown and explained, and the teacher goes back.
 function takeSwitch() { const f = switchReq; switchReq = null; if (f) f(); }
 function requestRelease(t) {
-  if (t.releasing || !t.held || unloading) return;   // the page is going away: a waiting answer stays waiting in the checkpoint (base.js)
+  if (t.releasing || t.retryTimer || !t.held || unloading) return;   // retryTimer: it waits for the learner (below), and asks again when they are done   // the page is going away: a waiting answer stays waiting in the checkpoint (base.js)
   if (!t.ready) { t.ready = true; t.readyAt = Date.now(); renderPendingPill(); }   // its answer is arriving
   // only the question at the front of the queue of the tab the teacher is in takes over (order.js); the others wait
   // their turn and are picked up when they reach it (kickHeads / scheduleAutoBack)
@@ -373,8 +373,15 @@ function releaseHeld(t, idle = false) {
   if (!t.held) return;
   if (unloading) { t.releasing = false; return; }
   if (!idle && !mayTakeOver(t)) { t.releasing = false; return; }   // no longer its turn (the teacher moved on): wait
-  if (scrub || (tabAway && parked)) { t.releasing = false; setTimeout(() => requestRelease(t), 500); return; }   // looking back / at another tab: wait until live again
-  if (micBusy()) { t.releasing = false; setTimeout(() => requestRelease(t), 500); return; }   // the learner is speaking (hold E/Q): wait until sent
+  // looking back / at another tab: wait until live again; the learner is speaking (hold E/Q): wait until sent. One wait
+  // per question, checked every 500 ms; it asks to take over again only once the learner is done
+  const blocked = () => scrub || (tabAway && parked) || micBusy();
+  if (blocked()) {
+    t.releasing = false;
+    const check = () => { if (!t.held) { t.retryTimer = null; return; } if (blocked()) { t.retryTimer = setTimeout(check, 500); return; } t.retryTimer = null; requestRelease(t); };
+    if (!t.retryTimer) t.retryTimer = setTimeout(check, 500);
+    return;
+  }
   // a side answer plays as soon as it is ready (in the order asked), whether the lesson is playing or paused, nested
   // ones too. Only answers brought back by a page reload wait for ▶: nothing may start talking on its own after a reload.
   if (isPaused() && t.restored) {

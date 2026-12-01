@@ -68,7 +68,7 @@ $('#penRubber').onclick = () => setRubber(!rubber);
 svg.addEventListener('pointerleave', () => rubberRing.setAttribute('visibility', 'hidden'));
 // looking back at earlier steps: Draw goes back to the live board first (like Live ●, the view stays where it is), so
 // the button never silently does nothing; the learner draws on the live board
-$('#penBtn').onclick = () => { if (scrub) { dlog('draw: back to the live board first'); exitScrub(true); } setPen(!penMode); };
+$('#penBtn').onclick = () => { if (scrub) { dlog('draw: back to the live board first'); exitScrub(true, true); } setPen(!penMode); };
 $('#penDone').onclick = () => setPen(false);
 // the sketch waits by the chat box: the keys go there so the learner can type a question (or just press ↵)
 $('#penCheck').onclick = () => { setPen(false); showAttach(false); input.focus({ preventScroll: true }); };
@@ -146,12 +146,15 @@ function enterScrub() {
   resetBoard();   // the live objects are saved above; showStep builds the board of the step from nothing (else later steps' drawings stay on it)
   document.body.classList.add('scrubbing');
 }
-function exitScrub(keepCamera = false) {
+// keepHeld: back to the live lesson (Live, the look-back played to its end, the pen): questions still waiting to come
+// in (a steer or side question asked meanwhile) stay and take over now. Without it, leaving a look-back that has no
+// set-aside answer drops them (with one, nothing is stopped: they wait as that answer does)
+function exitScrub(keepCamera = false, keepHeld = false) {
   if (!scrub) return;
   const live = scrub.live; scrub = null;
   // an answer set aside to look back keeps going (Continue in the bar picks it up); anything else is stopped
   if (parked) { gen++; Voice.stop(); narrationDone = Promise.resolve(); updateSendBtn(); }
-  else stopAll();
+  else stopAll(true, '', keepHeld);
   if (isPaused()) setPaused(false);   // a look-back playback held on ⏸ is not the live lesson's pause
   resetBoard();
   for (const c of live.objs) { const cc = cloneCmd(c); cc._placed = true; drawObject(cc, { gen }, false); }
@@ -216,7 +219,7 @@ async function playFrom(i, fromReplay = false) {
     // apply 'you' steps between teacher steps instantly, then animate the next teacher step
     await showStep(nav[k], true);
   }
-  if (playing()) { await psleep(600); if (playing() && k === nav.length - 1) exitScrub(true); }
+  if (playing()) { await psleep(600); if (playing() && k === nav.length - 1) exitScrub(true, true); }
   if (scrub && scrub.playId === id) { scrub.playing = false; updateTimeline(); }
 }
 // The step the set-aside answer was cut in (paused, or ‹ pressed, in the middle of it): the last step, of that answer,
@@ -262,7 +265,7 @@ function stepBy(d) {
   }
   const k = nav.indexOf(scrub.i);
   const nk = k + d;
-  if (nk >= nav.length) { exitScrub(true); return; }
+  if (nk >= nav.length) { exitScrub(true, true); return; }
   if (nk < 0) return;
   playFrom(nav[nk]);
 }
@@ -299,7 +302,7 @@ function syncPlayButton() {
 setInterval(() => { const p = isPaused(), on = scrub ? !!scrub.playing && !p : liveWorking() && !p; if (document.body.classList.contains(scrub ? 'recapping' : 'teaching') !== on || document.body.classList.contains(scrub ? 'teaching' : 'recapping')) syncPlayButton(); }, 300);
 $('#tlPrev').onclick = () => stepBy(-1);
 $('#tlNext').onclick = () => stepBy(1);
-$('#tlLive').onclick = () => exitScrub();
+$('#tlLive').onclick = () => exitScrub(false, true);
 $('#tlPlay').onclick = () => {
   Voice.unlock();
   const say = what => dlog('timeline ▶/⏸:', what, '· live:', lab(liveTurn), '· stack:', forkStack());
