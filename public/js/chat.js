@@ -300,13 +300,18 @@ function continueParked() {
   if (!parked || streamingLive() || queueRunning) return;
   tabAway = false; waitingFor = null;
   // a set-aside answer with nothing left (it finished in the background): close it and go one level further back
-  while (parked && !forkLeft(parked)) { popFork().turn.parkedQ = null; }
+  const left = [];   // the finished answers this goes back up out of
+  while (parked && !forkLeft(parked)) { const f = popFork(); f.turn.parkedQ = null; left.push(f.turn); }
   const p = parked; if (!p) { updateSendBtn(); return; }
   popFork();
   const t = p.turn, items = t.parkedQ || []; t.parkedQ = null;
   if (t.tab && t.tab !== activeTab && tabs.has(t.tab)) switchTabNow(t.tab, 'follow');   // back to the board that answer was drawing on
   t.run.gen = gen;                                   // its remaining lines animate again
   const side = liveTurn && liveTurn !== t ? liveTurn : null;   // the side answer that just finished
+  // a question still waiting inside an answer it leaves (▶ pressed while it was being written) is not lost: it now
+  // waits in this answer, so it comes in next (order.js only looks at the answer the teacher is in and the ones above)
+  for (let x = side; x && x !== t && left.length < 20 && !forks.some(f => f.turn === x); x = x.from) left.push(x);
+  for (const x of left) reparentQuestions(x, t);
   liveTurn = t;                                      // pausing it again and asking forks it again
   if (!t.streamDone) abortCtl = t.abort;
   // nothing came in between (it was only set aside to look back, or to switch tabs): carry on in the same bubble.
@@ -392,6 +397,9 @@ function releaseHeld(t, idle = false) {
   // learner is drawing (pen on): wait until the pen is put down. One wait per question, checked every 500 ms; it asks
   // to take over again only once the learner is done
   const blocked = () => scrub || (tabAway && parked) || micBusy() || penMode;
+  // looking back (even playing the replay): a ready answer does not wait for the look-back to end. The board goes
+  // back to live (the answer that was playing stays set aside, as for any look-back) and this one plays now
+  if (scrub && !(tabAway && parked) && !micBusy() && !penMode) { dlog('ready while looking back: back to the live board to play', lab(t)); exitScrub(false, true); }
   if (blocked()) {
     t.releasing = false;
     const check = () => { if (!t.held) { t.retryTimer = null; return; } if (blocked()) { t.retryTimer = setTimeout(check, 500); return; } t.retryTimer = null; requestRelease(t); };
