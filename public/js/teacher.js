@@ -629,7 +629,9 @@ async function sendQ(q, opts, opened) {
     if (Voice.enabled() && first) return { title: 'Preparing the voice', detail: `turning “${clip(first.say, 70)}” into speech` };
     return contentChars ? { title: 'Writing the answer', tag, detail: turn.cmds ? `${turn.cmds} drawing step${turn.cmds > 1 ? 's' : ''} planned, the first sentence is on its way` : 'composing the first sentence' } : null;
   };
-  const showThinking = () => { showHeld(); if (turn.thinking) paintStatus(body, stage() || linkStatus || { title: 'Thinking', tag, detail: glimpse ? `“${glimpse}”` : reasoningChars ? 'working it out' : 'waiting for the model' }, Math.round((Date.now() - t0) / 1000)); };
+  // while the research agent works, its row under the question shows its model and steps: the card only says it waits
+  const agentLive = () => linkStatus && ub.querySelector('.agentRun:not(.done)') ? { title: linkStatus.title, detail: 'working: its steps show under your question' } : null;
+  const showThinking = () => { showHeld(); if (turn.thinking) paintStatus(body, stage() || agentLive() || linkStatus || { title: 'Thinking', tag, detail: glimpse ? `“${glimpse}”` : reasoningChars ? 'working it out' : 'waiting for the model' }, Math.round((Date.now() - t0) / 1000)); };
   showThinking();
   const thinkTimer = setInterval(showThinking, 500);
 
@@ -709,7 +711,7 @@ async function sendQ(q, opts, opened) {
         : code === 'not_structured' ? `${modelName(model)} did not reply in the structured format it was held to (tried twice): ${err.message}. Pick another model, or take it off STRUCTURED_MODELS in .env.`
         : code === 'planner_failed' ? `Could not prepare the question (the planner that decides on a web search and a new tab failed, tried twice): ${err.message}. Ask again.`
         : code === 'agent_model' ? `The research agent could not run: ${err.message}`
-        : code === 'agent_failed' ? `The research agent failed, so the question was not answered: ${err.message}. Ask again, or turn 🤖 Agent off.`
+        : code === 'agent_failed' ? `The research agent failed, so the question was not answered: ${err.message}. Ask again, or ask without the agent.`
         : code === 'empty' ? `${modelName(model)} returned an empty answer. Try again, or pick another model.`
         : code === 'no_lines' ? `${modelName(model)}'s answer (tried twice) had nothing the board can say or draw${err.message ? `: it began “${err.message}”` : ''}. Ask again, or pick another model.`
         : code === 'cut_off' ? `${modelName(model)}'s ${drawing ? 'drawing' : 'answer'} stopped midway (the connection ended early). What arrived is shown; ask again to get the rest.`

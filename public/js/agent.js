@@ -56,13 +56,13 @@ async function agentFirst(messages, q, model, effort, mode, ub, status, signal, 
   const ownCancel = ub.querySelector(':scope > .cancelAsk'); if (ownCancel) ownCancel.hidden = true;   // one Cancel while the agent works
   const facts = mode === 'facts', second = mode === 'second';
   const what = facts ? 'Checking the source' : second ? 'Second opinion' : 'Research agent';
-  const paint = () => { txt.textContent = `🤖 ${what} · ${label} · ${secs()} · ${stepNow}`; };
+  const paint = () => { txt.textContent = `${what} · ${label} · ${secs()} · ${stepNow}`; };
   paint(); const tick = setInterval(paint, 500);
   const finish = text => { clearInterval(tick); cx.remove(); if (ownCancel && ownCancel.isConnected) ownCancel.hidden = false; txt.textContent = text; row.classList.add('done'); };
   dlog('agent: on', label + (facts ? ' (facts: an exact current value, read at the source)' : second ? ' (second opinion: asked again)' : ''));
   try {
     const r = await runAgent();
-    finish(`${facts ? '🤖 checked at the source' : second ? '🤖 second opinion from the agent' : '🤖 researched by the agent'} (${label}) in ${secs()}: ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}${r.adjusted ? ' · ' + r.adjusted : ''}`);
+    finish(`${facts ? 'Checked at the source' : second ? 'Second opinion from the agent' : 'Researched by the agent'} (${label}) in ${secs()}: ${r.steps.length} step${r.steps.length === 1 ? '' : 's'}${r.adjusted ? ' · ' + r.adjusted : ''}`);
     row.title = [r.adjusted, ...r.steps].filter(Boolean).join('\n') || 'no tool steps';
     return r;
   } catch (e) {
