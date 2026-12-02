@@ -112,9 +112,10 @@ function renderChips() {
     if (!lesson.autoName) dynamic('start', [lesson.topic]);
   } else {
     const last = [...chat].reverse().find(m => m.role === 'assistant');
-    const o = lesson.outline, more = o && o.done < o.parts.length;
+    // a course's next chapter already on its way (it starts by itself): no chip to ask for it again
+    const o = lesson.outline, more = o && o.done < o.parts.length && !(o.course && (o.pending || sendsPending || streamingLive() || queueRunning));
     if (last && last.topics) { last.topics.forEach((t, i) => add('📚 ' + t.title, null, i === 0, () => startTopic(t))); return; }
-    if (more) add(`Continue: ${o.done + 1}. ${o.parts[o.done]}`, `Continue the lesson with part ${o.done + 1}: ${o.parts[o.done]}.`, true);
+    if (more) add(`Continue: ${o.course ? 'chapter ' : ''}${o.done + 1}. ${o.parts[o.done]}`, o.course ? courseNextQ(o) : `Continue the lesson with part ${o.done + 1}: ${o.parts[o.done]}.`, true);
     if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !more));
     else if (last && last.text && !streamingLive()) dynamic('after', []);
   }
@@ -232,7 +233,7 @@ function updateSendBtn() {
   tip(sendBtn, teaching || (p && !scrub) ? 'Send as a side question (↵)' : 'Send (↵)');
   if (!(inkSinceAsk.size && !penMode)) input.placeholder = askPlaceholder();
 }
-$('#stopBtn').onclick = () => { dlog('user: ■ stop'); stopAll(true, 'stop button'); };
+$('#stopBtn').onclick = () => { dlog('user: ■ stop'); courseHalted = true; stopAll(true, 'stop button'); };
 // icon buttons: the label shows on hover (and is what screen readers read)
 function tip(el, text) { if (el.dataset.tip !== text) { el.dataset.tip = text; el.setAttribute('aria-label', text); el.removeAttribute('title'); } }
 tip($('#stopBtn'), 'Stop');
@@ -699,6 +700,7 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
+  courseHalted = false;   // asking anything (or the course going on by itself) lifts a ■ stop
   // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
   // left waiting for it (a waiting answer holds off while the pen is on)
   if (penMode) { dlog('user: asks with the pen on → pen down'); setPen(false); }

@@ -124,6 +124,7 @@ async function runQueue() {
   if (!queue.length) break;
   }
   queueRunning = false; currentItem = null; updateSendBtn(); renderResumeBar();
+  const g = gen; setTimeout(() => { if (gen === g) nextChapter(); }, 1500);   // ■ stop (gen++) in between: no next chapter
 }
 
 // ======================================================================
@@ -233,18 +234,19 @@ PICK THE PICTURE by the shape of the idea (boxes and arrows are the last resort,
 Use a mix: an answer of more than a few beats uses several different kinds of drawing, chosen for the subject (a history answer looks different from a physics one).
 
 HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
-0. DECIDE THE DEPTH FIRST. Before anything else, work out what this learner actually needs from their question: its intent and meaning, what is already on the board, and what came before in the conversation. Never decide from the wording alone, but read the signals in it: "deep dive", "in detail", "everything about", "end to end", "walk me through", "explain <a whole system, project, protocol or architecture>" or "how does <something with several parts> work" ask for deep; "why" or "how" about one mechanism asks for at least explain; only a fact, a name, a number or a yes/no is quick. Then start the answer with one hidden planning line (never shown):
-   {"plan":{"depth":"quick|explain|deep|suggest","why":"<what the learner needs, max 15 words>","pictures":"<the pictures and the tool for each; one picture per beat>","parts":["<deep only: 3-6 short part names>"],"now":[1]}}
+0. DECIDE THE DEPTH FIRST. Before anything else, work out what this learner actually needs from their question: its intent and meaning, what is already on the board, and what came before in the conversation. Never decide from the wording alone, but read the signals in it: "deep dive", "in detail", "everything about", "end to end", "walk me through", "explain <a whole system, project, protocol or architecture>" or "how does <something with several parts> work" ask for deep; "full lesson", "full course", "crash course", "course on", "teach me <a whole subject> from scratch / from zero / from the basics", "complete guide", "masterclass", "bootcamp", "from beginner to advanced" ask for course (only these: a deep dive, an explanation or "how does X work" is never a course, however big X is); "why" or "how" about one mechanism asks for at least explain; only a fact, a name, a number or a yes/no is quick. Then start the answer with one hidden planning line (never shown):
+   {"plan":{"depth":"quick|explain|deep|course|suggest","why":"<what the learner needs, max 15 words>","pictures":"<the pictures and the tool for each; one picture per beat>","parts":["<deep: 3-6 short part names; course: 4-10 chapter names>"],"now":[1]}}
    - quick: ONLY when they need one fact, a name, a yes/no, or a small correction, and nothing about it is confusing them. 1-2 sentences and the smallest drawing that makes it clear. Never use quick for a "why" or "how", or for something they have not understood yet.
    - explain: they want to understand one idea that has a real reason behind it. Give the whole picture first in a few beats, then build one worked picture step by step and explain the reasoning behind each step.
    - deep: understanding needs several connected ideas (a mechanism with stages, a trade-off, a derivation, a system with moving parts), or the learner is still confused after an earlier explanation. Split it into 3-6 parts in "parts": part 1 is always "The big picture", the others are the components or stages in the order the flow reaches them. Teach EVERY part in this one answer ("now" = all their numbers), each under its own short heading in fresh space. Do not stop after the first parts to wait for the learner: they should never have to ask again to get the rest.
-   BREADTH FIRST, NEVER DEPTH FIRST (explain and deep): explain like a breadth-first search over the subject. First the big picture in simple, everyday language: name and draw every building block (one icon or box each, nothing inside yet), then how they connect (arrows: what passes between them), then one concrete example running through the whole thing end to end (execution). Only when the whole picture is on the board, go one level down into each component, one at a time, in the order of the flow, and finish that level for all components before going deeper into any of them. Never spend several beats inside the first component while the others are still unnamed.
+   - course: the learner wants a whole course on a subject, not one explanation. Plan it like a teacher planning a syllabus: "parts" = 4-10 chapters in teaching order, chapter 1 is always "Introduction" (what the subject is, why it matters, where it is used, and the big picture of all of it), each later chapter builds only on earlier ones, from basics to advanced. The FIRST course answer ("now":[1]) does three things in order: (1) the introduction: what the subject is and why it matters, with one concrete real-world example; (2) the roadmap: draw every chapter as a numbered path or timeline (title "Course roadmap"), say in one or two lines what each chapter covers and how they build on each other, and say how the course will go: one chapter at a time, each starting from the big picture; (3) teach chapter 1 in full. Every later course answer teaches exactly ONE chapter ("now" = its number) in full, at deep-answer depth: a short heading "Chapter N: <name>" in fresh space, one line on where it fits in the roadmap and what it builds on, then teach it breadth first with every component's input, responsibility and output, and end on one line that leads into the next chapter (the next chapter starts on its own, so do not ask whether to go on).
+   BREADTH FIRST, NEVER DEPTH FIRST (explain, deep and course): explain like a breadth-first search over the subject. First the big picture in simple, everyday language: name and draw every building block (one icon or box each, nothing inside yet), then how they connect (arrows: what passes between them), then one concrete example running through the whole thing end to end (execution). Only when the whole picture is on the board, go one level down into each component, one at a time, in the order of the flow, and finish that level for all components before going deeper into any of them. Never spend several beats inside the first component while the others are still unnamed.
    EVERY COMPONENT: INPUT, RESPONSIBILITY, OUTPUT. Whenever you introduce or open a component, make three things unmistakable, in words and on the board: what comes in (its input, with the example's real value), its one responsibility (what it does to that input, in one plain sentence), and what goes out (its output, with the example's real value, and where it goes next). Draw it as input → component → output, arrows labelled with the data. Everything else about the component comes after these three.
    - suggest: the learner asks what to learn or study next, what you recommend, or where to go from here. Teach nothing and draw nothing. Read LEARNING HISTORY (their other recent sessions) and this conversation: what was taught, which lesson parts are still untaught, what they kept asking about, and where they seemed confused. Say 1-2 short lines naming what you noticed, then write one line {"topics":[{"title":"<2-6 words>","why":"<max 14 words: the link to what they learned or asked>"}]} with 3-5 topics, best first: the natural next step, a gap or confusion worth fixing, a deeper dive into what they kept asking about, a related area. Never suggest something they already learned fully. No "next" line in a suggest answer.
    Answers stream live and the learner follows along as you draw and speak, so a long answer costs them nothing: when unsure between two depths, choose the fuller one. Only quick answers should be short.
    Read the conversation, not just the last message. If the learner asked about this before, says it is still unclear, or keeps asking "why" about the same thing, your last explanation did not land: go DEEPER, never shorter. Start again from the idea they are missing (often a more basic one), take a different angle (a new concrete example, real numbers carried through, an analogy drawn as a picture), and move in smaller steps. Do not repeat or summarise what you already said.
    What depth means: depth is understanding, not more pictures. A deep or explain answer makes the learner see WHY each step happens. Explain the cause behind each step, carry one concrete example with real values through every step, and say what would go wrong without it. Name the misconception the learner probably has and fix it. End on the one sentence that ties it together.
-   When a lesson is in progress (see LESSON IN PROGRESS above) and the learner wants to go on, plan depth "deep" with the same "parts" and "now" = the next part numbers. A question about something else is answered on its own at its own depth; the lesson waits.
+   When a lesson is in progress (see LESSON IN PROGRESS above) and the learner wants to go on, plan depth "deep" with the same "parts" and "now" = the next part numbers. When a COURSE is in progress (see COURSE IN PROGRESS above) and the learner goes on, plan depth "course" with the same chapters in "parts" and "now" = the next chapter's number only. A question about something else is answered on its own at its own depth; the lesson waits.
    Pick the tool that makes each idea obvious at a glance (PICK THE PICTURE above), e.g. protocol or request/response → sequence; anything over time → schedule; a system → icons + arrows inside frames; anatomy → parts; a repeating process → cycle.
 1. Every idea becomes a picture. Ask "what does this look like?" and draw that, with the kind of drawing whose shape matches the idea (PICK THE PICTURE). Cause and movement → arrows; groups → frame; sizes and counts → brace, bars.
 2. Draw the concrete example itself (the actual tokens, requests, numbers, names), never a description of it.
@@ -415,6 +417,7 @@ const DEPTH_LIMITS = {
   quick:   { cmds: 30,  writes: 2, minPics: 0, minSays: 0 },   // a crisp answer is never forced into a big drawing
   explain: { cmds: 90,  writes: 5, minPics: 4, minSays: 10 },
   deep:    { cmds: 240, writes: 12, minPics: 6, minSays: 22 },   // the big picture and every part, in one answer
+  course:  { cmds: 300, writes: 14, minPics: 6, minSays: 22 },   // one chapter per answer (the first adds the introduction and the roadmap)
   suggest: { cmds: 0,   writes: 0, minPics: 0, minSays: 0 },   // what to learn next: topic cards in the chat, nothing drawn
 };
 const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
@@ -426,20 +429,27 @@ const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 const SHORT_SAYS = 3;
 const shapeOf = turn => turn.depth || (((turn.light || turn.pics) && (turn.saidLines || 0) <= SHORT_SAYS) ? 'quick' : 'explain');   // turn.saidLines: counted as lines stream in (turn.text is only typed later)
 function applyPlan(turn, plan) {
-  const depth = ['quick', 'explain', 'deep', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
+  const depth = ['quick', 'explain', 'deep', 'course', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
   turn.depth = depth;
   dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160));
-  if (depth !== 'deep') return;
-  const parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(x, 48)).filter(Boolean).slice(0, 8);
+  if (depth !== 'deep' && depth !== 'course') return;
+  const course = depth === 'course';
+  // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
+  let parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 48)).filter(Boolean).slice(0, course ? 12 : 8);
   if (parts.length < 2) return;
-  const now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 8))).filter(n => n >= 1 && n <= parts.length);
+  let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1 && n <= parts.length);
   settleOutline();
+  // going on with a course keeps its chapters as planned, even if this answer words them differently
+  const inCourse = lesson.outline && lesson.outline.course && lesson.outline.done < lesson.outline.parts.length;
+  if (inCourse && !course && (turn.parentTurn || turn.steerOf)) return;   // a side question or steer inside a course does not replace its chapters
+  if (inCourse && course && now.length && Math.min(...now) > 1) { parts = lesson.outline.parts; now = now.filter(n => n <= parts.length); }
   const prev = lesson.outline, same = prev && prev.parts.length === parts.length && prev.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
   const done = same ? prev.done : 0;
+  if (course) now = [now.length ? Math.min(...now) : done + 1];   // a course answer teaches one chapter
   // the parts this answer teaches are only "started" until its lines have played (memory.js settleOutline)
   // no part named: a new outline starts with part 1; the same outline is not advanced by it
   const upTo = now.length ? Math.min(parts.length, Math.max(...now)) : same ? 0 : 1;
-  lesson.outline = { parts, done, pending: upTo > done ? { key: turn.key, upTo, lines: null } : undefined };
+  lesson.outline = { parts, done, course: course || undefined, pending: upTo > done ? { key: turn.key, upTo, lines: null } : undefined };
   saveSoon();
 }
 
@@ -657,7 +667,7 @@ async function sendQ(q, opts, opened) {
     // An explain or deep answer that stopped well short of its own plan goes on once, from where it stopped: the
     // learner should not have to ask follow-ups to get the rest of what the plan promised.
     // a side or steer answer goes on only when it planned deep: an explain there stays short, the lesson waits for it
-    const want = turn.light && turn.depth !== 'deep' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
+    const want = turn.light && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
     if ((turn.saidLines || 0) < want && !myAbort.signal.aborted && run.gen === gen) {
       dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', want + '+): asking it to go on');
       linkStatus = { title: 'Going on' }; showThinking();
@@ -716,7 +726,7 @@ async function sendQ(q, opts, opened) {
     if (!failed && !myAbort.signal.aborted) showHeld(true);   // still waiting its turn: the final time and tokens stay
     if (turn.counted) activeStreams = Math.max(0, activeStreams - 1);
     streaming = activeStreams > 0; turn.streamDone = true;
-    if (!myAbort.signal.aborted) { outlineStreamed(turn); updateNotes(); }
+    if (!myAbort.signal.aborted) { outlineStreamed(turn, failed); updateNotes(); }
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();
@@ -749,7 +759,7 @@ function lessonSchema() {
   const item = { anyOf: [
     one('say', { type: 'string' }),
     { type: 'object', required: ['cmd'], additionalProperties: true, properties: { cmd: { type: 'string', enum: [...TYPES].filter(t => t !== 'ink') } } },
-    one('plan', { type: 'object', required: ['depth'], additionalProperties: true, properties: { depth: { type: 'string', enum: ['quick', 'explain', 'deep', 'suggest'] } } }),
+    one('plan', { type: 'object', required: ['depth'], additionalProperties: true, properties: { depth: { type: 'string', enum: ['quick', 'explain', 'deep', 'course', 'suggest'] } } }),
     one('next', { type: 'array', items: { type: 'string' } }),
     one('back', { type: 'object', required: ['topic', 'say'], additionalProperties: false, properties: { topic: { type: 'string' }, say: { type: 'string' } } }),
     one('ok', { type: 'boolean' }),

@@ -14,9 +14,23 @@ function settleOutline() {
   if (!p || p.lines == null || playedLines(p.key) < p.lines) return;   // lines null: still streaming, or stopped before its end (so not taught)
   o.done = Math.max(o.done, p.upTo); delete o.pending; dlog('outline: part', p.upTo, 'taught (all its lines played)'); saveSoon();
 }
-function outlineStreamed(turn) {
+function outlineStreamed(turn, failed) {
   const p = lesson && lesson.outline && lesson.outline.pending;
-  if (p && p.key === turn.key) { p.lines = turn.saidLines || 0; settleOutline(); }
+  if (p && p.key === turn.key && failed) { delete lesson.outline.pending; saveSoon(); return; }   // it failed: that part is not taught (and the course does not move on)
+  if (p && p.key === turn.key) { p.lines = turn.saidLines || 0; settleOutline(); const g = gen; setTimeout(() => { if (gen === g) nextChapter(); }, 1500); }   // its lines may all have played before the stream ended
+}
+// A course goes on by itself: once a chapter has played to its end, the next one is asked for, unless the learner is
+// doing something else (a question waiting or set aside, paused, looking back, dictating, drawing, another lesson part
+// running). ■ stop stops it (courseHalted); the "Continue: chapter N" chip still works any time
+let courseHalted = false;   // ■ stop pressed: no chapter starts by itself until the learner asks something (chat.js ask)
+const courseNextQ = o => `Continue the course with chapter ${o.done + 1}: ${o.parts[o.done]}.`;
+function nextChapter() {
+  settleOutline();
+  const o = lesson && lesson.outline;
+  if (courseHalted || !o || !o.course || o.pending || o.done >= o.parts.length) return;
+  if (queueRunning || streamingLive() || pendingHeld.size || parked || isPaused() || scrub || micBusy() || penMode || sendsPending) return;
+  dlog('course: chapter', o.done, 'done, starting chapter', o.done + 1, 'of', o.parts.length);
+  ask(courseNextQ(o));
 }
 function outlinePrompt() {
   settleOutline();
@@ -24,7 +38,8 @@ function outlinePrompt() {
   if (!o || o.done >= o.parts.length) return '';
   const p = o.pending, said = p ? playedLines(p.key) : 0;
   const mark = i => i < o.done ? '✓' : p && i < p.upTo ? '▶' : '·';
-  return `\nLESSON IN PROGRESS (✓ taught: ${o.done} of ${o.parts.length} parts${p ? `; ▶ started, not finished: ${said} line${said === 1 ? '' : 's'} of it played so far, so do not treat it as taught` : ''}):\n${o.parts.map((x, i) => `${mark(i)} ${i + 1}. ${x}`).join('\n')}\n`;
+  const unit = o.course ? 'chapters' : 'parts';
+  return `\n${o.course ? 'COURSE' : 'LESSON'} IN PROGRESS (✓ taught: ${o.done} of ${o.parts.length} ${unit}${p ? `; ▶ started, not finished: ${said} line${said === 1 ? '' : 's'} of it played so far, so do not treat it as taught` : ''}):\n${o.parts.map((x, i) => `${mark(i)} ${i + 1}. ${x}`).join('\n')}\n`;
 }
 
 // ---------------------------------------------------------------- what the learner found hard
