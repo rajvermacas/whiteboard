@@ -84,6 +84,7 @@ chipsBox.addEventListener('scroll', chipEdges, { passive: true });
 new ResizeObserver(chipEdges).observe(chipsBox);
 new MutationObserver(() => { chipsBox.scrollLeft = 0; chipEdges(); }).observe(chipsBox, { childList: true });
 function renderChips() {
+  renderTodo();   // the plan panel follows the lesson (a new or opened session too)
   const box = $('#chips'); box.textContent = '';
   const add = (label, q, primary, act) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.title = label; if (primary) b.className = 'primary'; b.onclick = act || (() => ask(q || label)); box.appendChild(b); };
   if (!lesson) { add('Choose a topic', null, true); box.lastChild.onclick = openTopic; return; }
@@ -116,7 +117,10 @@ function renderChips() {
     const o = lesson.outline, more = o && o.done < o.parts.length && !(o.course && (o.pending || sendsPending || streamingLive() || queueRunning));
     if (last && last.topics) { last.topics.forEach((t, i) => add('📚 ' + t.title, null, i === 0, () => startTopic(t))); return; }
     if (more) add(`Continue: ${o.course ? 'chapter ' : ''}${o.done + 1}. ${o.parts[o.done]}`, o.course ? courseNextQ(o) : `Continue the lesson with part ${o.done + 1}: ${o.parts[o.done]}.`, true);
-    if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !more));
+    // no outline: the lesson's to-do list still has tasks to teach (not while the next answer is on its way)
+    const nt = !more && !sendsPending && !streamingLive() && !queueRunning && !parked && !isPaused() && !pendingHeld.size && todoNext();
+    if (nt) add(`Continue: ${nt.task}`, `Continue the lesson: teach task ${nt.n} of the plan, ${nt.task}.`, true);
+    if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !more && !nt));
     else if (last && last.text && !streamingLive()) dynamic('after', []);
   }
 }
@@ -268,7 +272,7 @@ function parkLive(why = 'look') {   // why: 'question' (a side question) or 'loo
     setPaused(false); return;   // keeps the answers waiting to come in
   }
   t.parkedQ = queue.splice(0);
-  const cut = lastSay && lastSay.turn === t && (queueBusy || Voice.speaking() || (t.parkedQ.length && t.parkedQ[0].say == null));
+  const cut = lastSay && lastSay.turn === t && (queueBusy || Voice.speaking() || (t.parkedQ.length && !!t.parkedQ[0].cmd));   // a drawing of the sentence just said still to come
   // the sentence that was cut short is said again. Set aside by a question, from its start (after "back to …");
   // set aside by looking back, from where the voice stopped, and not at all if it had already been said in full
   if (cut) {
@@ -444,7 +448,9 @@ function releaseHeld(t, idle = false) {
 // in the order, along with the questions asked inside it, and a later steer of it now steers this one.
 function cutForSteer(t) {
   const s = t.steerOf;
-  const left = queue.filter(it => it.turn === s).length, cut = left > 0 || !s.streamDone;
+  // the plan marks right after the sentence just said (before its next line) belong to what was taught: they count
+  for (const it of queue.filter(x => x.turn === s)) { if (it.say != null) break; if (it.todo) todoProgress(it.todo); }
+  const left = queue.filter(it => it.turn === s && !it.todo).length, cut = left > 0 || !s.streamDone;
   if (currentItem && currentItem.cmd && currentItem.turn === s) currentItem.keep = true;   // the drawing being made stays in the steps
   for (let i = queue.length - 1; i >= 0; i--) if (queue[i].turn === s) queue.splice(i, 1);
   if (s.abort && !s.streamDone) s.abort.abort();

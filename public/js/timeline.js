@@ -255,7 +255,7 @@ async function playFrom(i, fromReplay = false) {
 // where it stopped), then the answer carries on from there, paused if it was.
 function cutStep(i) {
   const nav = navSteps(), q = parked && parked.why === 'look' && parked.turn.parkedQ;
-  return !!(q && q.length && (q[0].repeat || q[0].say == null) && i === nav[nav.length - 1] && steps[i].t === parked.turn.key);
+  return !!(q && q.length && (q[0].repeat || !!q[0].cmd) && i === nav[nav.length - 1] && steps[i].t === parked.turn.key);
 }
 async function playCutStep(i, playing) {
   const q = parked.turn.parkedQ;

@@ -10,7 +10,7 @@ let inflightLast = '', inflightReady = false, inflightSent = 0;
 const inflightUrl = id => '/api/sessions/' + encodeURIComponent(id) + '/inflight';
 
 // ---- what is saved ----
-const itemOut = it => it.say != null ? { say: it.say, repeat: it.repeat || undefined } : it.cmd ? { cmd: it.cmd } : null;
+const itemOut = it => it.say != null ? { say: it.say, repeat: it.repeat || undefined } : it.cmd ? { cmd: it.cmd } : it.todo ? { todo: it.todo } : null;
 // the answer's latest lines, whole lines only, at most `max` characters
 function lastLines(lines, max) {
   const out = []; let n = 0;
@@ -26,7 +26,7 @@ const beatOut = (t, got) => {
 };
 function turnOut(t) {
   const done = t.streamDone || t.answered, got = done ? [] : lastLines(t.got, 12000);
-  return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), moment: t.moment || '', tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, light: !!t.light, steersMain: !!t.steersMain, goalAsk: t.goalAsk || null, goalSteers: t.goalSteers || null, returns: !!t.returns, back: t.back || null, streamDone: !!(t.streamDone || t.answered), stream: done || !t.stream ? null : { id: t.stream.id, put: t.stream.put },
+  return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), moment: t.moment || '', tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, light: !!t.light, steersMain: !!t.steersMain, goalAsk: t.goalAsk || null, goalSteers: t.goalSteers || null, todoList: t.todoList === undefined ? undefined : t.todoList, returns: !!t.returns, back: t.back || null, streamDone: !!(t.streamDone || t.answered), stream: done || !t.stream ? null : { id: t.stream.id, put: t.stream.put },
     parent: t.parentTurn ? t.parentTurn.key : null, steer: t.steerOf ? t.steerOf.key : null, kind: t.kind || null, tparent: t.parent ? t.parent.key : null, seq: t.seq || 0, askedTab: !!t.askedTab, ownTab: !!t.ownTab, played: !!(t.played || (t.drew && t.drew.size)), got, text: String(t.text || '').slice(-6000), drew: [...(t.drew || [])].slice(-200), depth: t.depth || null };
 }
 function inflightSnapshot() {
@@ -85,13 +85,14 @@ function inflightDrop(session) {
 function turnIn(s, msg) {
   if (msg && s.text && s.text.trim().length > String(msg.text || '').length) msg.text = s.text.trim();
   return { msg: msg || { role: 'assistant', text: '', drew: [], meta: '', key: s.key }, q: s.q, ask: s.ask || s.q, moment: String(s.moment || ''), tab: tabs.has(s.tab) ? s.tab : TAB_MAIN,
-    intro: s.intro || null, aside: !!s.aside, light: !!s.light, steersMain: !!s.steersMain, goalAsk: s.goalAsk || null, goalSteers: Array.isArray(s.goalSteers) ? s.goalSteers : null, returns: !!s.returns, back: s.back || null, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
+    intro: s.intro || null, aside: !!s.aside, light: !!s.light, steersMain: !!s.steersMain, goalAsk: s.goalAsk || null, goalSteers: Array.isArray(s.goalSteers) ? s.goalSteers : null, todoList: s.todoList === undefined ? undefined : s.todoList, returns: !!s.returns, back: s.back || null, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
     key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, steerKey: s.steer || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, heldStream: s.stream && typeof s.stream.id === 'string' ? s.stream : null, savedBeat: Array.isArray(s.beat) ? s.beat : [] };
 }
 // the saved beat goes after the saved queue: the lines the continuation brings in come after it
 const itemsIn = (t, list) => [...(Array.isArray(list) ? list : []), ...(t.savedBeat || [])].map(x => !x ? null
   : x.say != null ? { say: String(x.say), repeat: !!x.repeat, turn: t, run: t.run, voice: Voice.enabled() ? Voice.prepare(String(x.say)) : null }
-  : x.cmd && typeof x.cmd === 'object' && x.cmd.cmd ? { cmd: x.cmd, turn: t, run: t.run } : null).filter(Boolean);
+  : x.cmd && typeof x.cmd === 'object' && x.cmd.cmd ? { cmd: x.cmd, turn: t, run: t.run }
+  : x.todo && typeof x.todo === 'object' ? { todo: x.todo, turn: t, run: t.run } : null).filter(Boolean);
 // a restored question's place in the tree, as it was (addToTree works it out from what is happening now)
 function restoreNode(t, parent) {
   t.asked = t.ask || t.q; t.parent = parent || null; t.level = parent ? (parent.level || 0) + 1 : 0; t.askedAt = Date.now();

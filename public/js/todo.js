@@ -1,0 +1,96 @@
+/* Boardy — the lesson's to-do list: the teacher's own plan for the lesson, kept like a checklist (a goal and the
+ * tasks that reach it). The teacher writes and updates it with {"todo":{…}} lines in its answers; it is sent with every
+ * question (steers, side questions and "go on" follow-ups too), is never summarised away, and shows in the chat.
+ *
+ *   lesson.todo = { goal, items: [{ task, s: 'todo' | 'doing' | 'done' | 'dropped' }] }   (numbered from 1, never renumbered)
+ *
+ * Planning ops (new, goal, add, edit, drop) apply as soon as they stream in; progress ops (doing, done) are queued with
+ * the lines around them and apply when the lesson actually gets there (runQueue), so a task is done only once its
+ * lines have played, and a task whose answer was cut by a steer stays "doing" for the answer that replaces it. */
+const TODO_MAX = 12;
+
+const todoNum = (n, items) => { if (typeof n !== 'number' && !(typeof n === 'string' && /^\s*\d+\s*$/.test(n))) return -1; const i = Math.round(Number(n)) - 1; return i >= 0 && i < items.length ? i : -1; };
+const todoNums = v => (Array.isArray(v) ? v : [v]).filter(x => x != null);
+
+// is `key` an answer this one steers (directly, or through earlier steers)?
+const steeredBy = (turn, key) => { for (let x = turn && (turn.steerOf || turn.steerBase), n = 0; x && n < 20; x = x.steerOf || x.steerBase, n++) if (x.key === key) return true; return false; };
+// which ops an answer may use: a side answer (or a drill) only adds what the learner asked to cover as well
+const todoPlans = turn => !(turn && turn.light && !turn.steersMain) && !(turn && turn.ownTab);
+
+// the planning part of a {"todo":{…}} line, applied as it streams in; returns the progress part (to be queued) or null
+function todoPlan(turn, op) {
+  if (!lesson || !op || typeof op !== 'object') return null;
+  const full = todoPlans(turn);
+  const tasks = v => (Array.isArray(v) ? v : [v]).map(x => clip(str(x, 300).trim(), 90)).filter(Boolean);
+  let t = lesson.todo;
+  // an answer works on the list it first wrote to: once a newer answer (a steer that changed the topic) has replaced
+  // that list, the older answer's lines no longer change the new one
+  // (a steer works on the list of the answer it replaces, even one written after the steer was asked)
+  if (turn && t && turn.todoList !== (t.id || null) && t.by && steeredBy(turn, t.by)) turn.todoList = t.id || null;
+  if (turn && turn.todoList !== undefined && turn.todoList !== (t && t.id || null)) { dlog('todo: ignored, its list was replaced:', JSON.stringify(op).slice(0, 120)); return null; }
+  if (full && (op.new || !t) && (op.goal || op.add)) {
+    t = lesson.todo = { goal: clip(str(op.goal, 300).trim(), 140), items: [], id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), by: turn && turn.key || null };   // id: marks queued for an older list are not applied to this one
+    dlog('todo: new list ·', JSON.stringify(t.goal));
+    if (turn) turn.todoList = t.id;   // the answer that starts a list works on it
+  } else if (full && op.goal && t) t.goal = clip(str(op.goal, 300).trim(), 140);
+  if (!t) return null;
+  if (turn && turn.todoList === undefined) turn.todoList = t.id || null;   // an answer from before this was saved
+  for (const task of tasks(op.add || [])) if (t.items.length < TODO_MAX) t.items.push({ task, s: 'todo' });
+  if (full && op.edit && typeof op.edit === 'object') for (const [n, v] of Object.entries(op.edit)) { const i = todoNum(n, t.items); if (i >= 0 && str(v, 300).trim()) t.items[i].task = clip(str(v, 300).trim(), 90); }
+  if (full) for (const n of todoNums(op.drop)) { const i = todoNum(n, t.items); if (i >= 0 && t.items[i].s !== 'done') t.items[i].s = 'dropped'; }
+  if (op.add || op.edit || op.drop || op.goal) { dlog('todo:', JSON.stringify(op).slice(0, 200)); renderTodo(); saveSoon(); }
+  const doing = full && op.doing != null ? op.doing : null, done = full && op.done != null ? todoNums(op.done) : [];
+  if (turn && (doing != null || done.length)) {   // what this answer already marked, though its lines have not played yet ("go on" is told)
+    const m = turn.todoMarks || (turn.todoMarks = { done: [], doing: null });
+    for (const n of done) if (!m.done.includes(n)) m.done.push(n);
+    if (doing != null) m.doing = doing;
+    if (m.doing != null && m.done.some(n => Number(n) === Number(m.doing))) m.doing = null;   // finished since
+  }
+  return doing != null || done.length ? { doing, done, list: t.id || null } : null;
+}
+
+// a queued progress op, reached in the lesson (runQueue): tasks are marked done, or started, only now
+function todoProgress(p) {
+  const t = lesson && lesson.todo; if (!t || !p || (p.list || null) !== (t.id || null)) return;   // queued for a list since replaced
+  for (const n of p.done || []) { const i = todoNum(n, t.items); if (i >= 0 && t.items[i].s !== 'dropped') t.items[i].s = 'done'; }
+  if (p.doing != null) {
+    const i = todoNum(p.doing, t.items);
+    if (i >= 0 && t.items[i].s !== 'done' && t.items[i].s !== 'dropped') { for (const x of t.items) if (x.s === 'doing') x.s = 'todo'; t.items[i].s = 'doing'; }
+  }
+  if (!(p.done && p.done.length) && p.doing == null) return;
+  dlog('todo:', p.done && p.done.length ? 'done ' + p.done.join(',') : '', p.doing != null ? 'doing ' + p.doing : '');
+  renderChips(); saveSoon();   // the panel and the Continue chip
+}
+
+// for the "go on" follow-up of an answer: the tasks it marked are not shown as done yet (their lines still play)
+const todoMarksNote = turn => { const m = turn && turn.todoMarks; return m && (m.done.length || m.doing != null) ? ` In this answer you already marked${m.done.length ? ` done: task ${m.done.join(', ')}` : ''}${m.done.length && m.doing != null ? ';' : ''}${m.doing != null ? ` doing: task ${m.doing}` : ''} (the to-do list does not show that yet, because those lines are still being said). Do not teach or mark the done ones again${m.doing != null && !m.done.includes(m.doing) ? `; finish teaching task ${m.doing} from where you stopped and mark it done, then go on` : ', go on with the next unfinished task'}.` : ''; };
+// the next task to teach, for the Continue chip
+const todoNext = () => { const t = lesson && lesson.todo; if (!t) return null; const i = t.items.findIndex(x => x.s === 'doing' || x.s === 'todo'); return i < 0 ? null : { n: i + 1, task: t.items[i].task }; };
+
+// the list as sent with every question (the last message, so it never breaks the cached history before it)
+function todoPrompt() {
+  const t = lesson && lesson.todo;
+  if (!t || !t.items.length) return '\nLESSON TO-DO LIST: none yet (start one, see THE LESSON TO-DO LIST).\n';
+  const mark = { todo: '[ ]', doing: '[doing]', done: '[done]', dropped: '[dropped]' };
+  const left = t.items.filter(x => x.s === 'todo' || x.s === 'doing').length;
+  return `\nLESSON TO-DO LIST (your plan for this lesson; ${left ? `${left} task${left > 1 ? 's' : ''} still to teach` : 'no task left to teach'}):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. ${mark[x.s]} ${x.task}`).join('\n')}\n`;
+}
+
+// the checklist in the chat; an unfinished task can be clicked to have it taught now
+function renderTodo() {
+  const el = document.getElementById('todoPanel'); if (!el) return;
+  const t = lesson && lesson.todo;
+  if (!t || !t.items.length) { el.hidden = true; el.replaceChildren(); return; }
+  el.hidden = false;
+  const head = document.createElement('div'); head.className = 'todoGoal';
+  const done = t.items.filter(x => x.s === 'done').length, all = t.items.filter(x => x.s !== 'dropped').length;
+  head.textContent = `Plan · ${done}/${all} · ${t.goal || ''}`;
+  const list = document.createElement('ol'); list.className = 'todoList';
+  t.items.forEach((x, i) => {
+    const li = document.createElement('li'); li.className = 'todo-' + x.s;
+    li.textContent = `${{ todo: '○', doing: '▶', done: '✓', dropped: '–' }[x.s]} ${x.task}`;
+    if (x.s === 'todo') { li.tabIndex = 0; li.title = 'Teach this now'; li.onclick = li.onkeydown = e => { if (e.type === 'keydown' && e.key !== 'Enter') return; ask(`Teach task ${i + 1} of the plan now: ${x.task}`, liveBusy() || isPaused() ? 'steer' : 'fork'); }; }
+    list.appendChild(li);
+  });
+  el.replaceChildren(head, list);
+}

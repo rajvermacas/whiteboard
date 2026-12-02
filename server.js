@@ -63,7 +63,7 @@ const USER_AGENT = 'whiteboard-teacher/1.0';
 // line is valid JSON of a known kind. Checked on OpenCode Go: the schema is enforced (a prompt asking for prose still
 // gets {"lines":[...]}) and it streams. Other models keep plain JSON Lines, held only by the prompt.
 const STRUCTURED = new Set((process.env.STRUCTURED_MODELS ?? 'deepseek-v4.1-flash,glm-5.3').split(',').map(x => x.trim()).filter(Boolean));
-const STRUCTURED_NOTE = '\n\nOUTPUT FORMAT: your whole reply is one JSON object {"lines":[ ... ]}. Each item of lines is exactly one of the JSON lines described above ({"plan":…}, {"say":…}, {"cmd":…}, {"next":…}), in the same order you would write them. Nothing outside that object.';
+const STRUCTURED_NOTE = '\n\nOUTPUT FORMAT: your whole reply is one JSON object {"lines":[ ... ]}. Each item of lines is exactly one of the JSON lines described above ({"plan":…}, {"todo":…}, {"say":…}, {"cmd":…}, {"next":…}), in the same order you would write them. Nothing outside that object.';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 if (typeof fetch !== 'function') {
