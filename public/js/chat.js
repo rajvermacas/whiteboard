@@ -324,16 +324,18 @@ function continueParked() {
   // back from a side question: say so out loud, show it on the board, and look at where that answer was drawing
   // (any side answer counts: a question asked while paused, a double-click, or a question asked while looking back)
   if (p.why === 'question' || side) {
-    const topic = shortTopic(t.q);
+    // the way back is said in the teacher's own words: the side answer ends with a "back" line naming what the lesson
+    // was explaining (teacher.js). The learner's question is never quoted back at them
     const isDrill = x => /^what is inside /.test(x.q || '');
-    const about = x => isDrill(x) ? x.q : shortTopic(x.q) || 'that side question';
-    // side answers in between that already finished (a question asked inside them): name them too, innermost first
+    const about = x => isDrill(x) ? x.q : `“${clip(x.q, 40)}”`;   // the banner lists what was closed (shown, not said)
+    // side answers in between that already finished (a question asked inside them): count them too, innermost first
     const via = []; for (let x = side && side.from; x && x !== t && via.length < 5; x = x.from) via.push(x);
-    const done = side ? (isDrill(side) ? `That is ${side.q}.` : 'That answers your question.') : 'That answers your question.';
-    const also = via.length ? ` That also finishes ${via.map(about).join(', and then ')}.` : '';
-    const line = `${done}${also} Now, back to ${topic || 'where we were'}.`;
+    const done = side && isDrill(side) ? `That is ${side.q}.` : 'That answers your question.';
+    const also = via.length ? ` That also finishes ${via.length > 1 ? 'the questions' : 'the question'} you asked before it.` : '';
+    const back = side && side.back;
+    const line = `${done}${also} ${back ? back.say : 'Now, back to where we were.'}`;
     items.unshift({ say: line, turn: t, run: t.run, voice: Voice.enabled() ? Voice.prepare(line) : null });
-    showBackBanner(topic || 'where we were', p.say, [side, ...via].filter(Boolean).map(about));
+    showBackBanner(back && back.topic || 'where we were', p.say, [side, ...via].filter(Boolean).map(about));
     const ids = [...t.drew].filter(id => objs.has(id)).slice(-6);
     if (ids.length) {
       const b = ids.map(id => bbOf(objs.get(id))).reduce((r, b) => ({ x: Math.min(r.x, b.x), y: Math.min(r.y, b.y), width: Math.max(r.x + r.width, b.x + b.width) - Math.min(r.x, b.x), height: Math.max(r.y + r.height, b.y + b.height) - Math.min(r.y, b.y) }));
@@ -353,9 +355,22 @@ function requestRelease(t) {
   // only the question at the front of the queue of the tab the teacher is in takes over (order.js); the others wait
   // their turn and are picked up when they reach it (kickHeads / scheduleAutoBack)
   if (!mayTakeOver(t)) { if (!t.loggedWait) { t.loggedWait = true; dlog('ready, waits its turn:', lab(t), '· asked in', lab(t.parentTurn), '· teacher in', lab(currentNode()), '· next there', lab(headOf(t.parentTurn || null))); } return; }
+  // the lesson is playing: voice this answer's first lines behind the lines playing now and keep teaching meanwhile;
+  // it takes over only once they have audio, so neither the lesson nor the learner waits for its voice. Checked every
+  // 300 ms on the question's one wait timer (a cancelled question has no held lines and stops it)
+  if (Voice.enabled() && queueRunning && !isPaused()) {
+    if (t.intro && !t.introVoice) t.introVoice = Voice.prepare(t.intro);
+    const says = t.held.filter(i => i.say != null && i.voice).slice(0, 2).map(i => i.voice);
+    t.voiceWait = t.voiceWait || Date.now();   // at most 12 s: synthesis has no timeout of its own, play() times out a line without audio
+    if ((!Voice.ready([t.introVoice, ...says]) || (!says.length && !t.streamDone)) && Date.now() - t.voiceWait < 12000) {   // no spoken line yet: wait for one
+      if (!t.loggedVoice) { t.loggedVoice = true; dlog('ready, voicing its first lines while the lesson goes on:', lab(t)); }
+      t.retryTimer = setTimeout(() => { t.retryTimer = null; if (t.held) requestRelease(t); }, 300);
+      return;
+    }
+  }
   dlog('ready, takes over at the next sentence:', lab(t));
   t.releasing = true;
-  // voice its first lines now, so they are ready when the current sentence ends
+  // voice its first lines now (paused or idle: nothing else is playing), so they are ready when it starts
   if (Voice.enabled()) {
     if (t.intro && !t.introVoice) t.introVoice = Voice.prepare(t.intro);
     Voice.prefetch([t.introVoice, ...t.held.filter(i => i.say != null && i.voice).slice(0, 1).map(i => i.voice)]);
@@ -547,14 +562,6 @@ $('#qtree').addEventListener('click', e => {
   if (b) { b.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); }
 });
 
-// "how attention works" from "Explain how attention works, with an example." (the parent's own question)
-function shortTopic(q) {
-  let s = String(q || '').replace(/\s+/g, ' ').trim().replace(/^(please |can you |could you )?(explain|tell me about|teach me|describe|show( me)?|what is|what are|how does|how do)\b\s*/i, m => /^(how|what)/i.test(m.trim()) ? m : '');
-  s = s.split(/[.?!:;]\s/)[0].replace(/[.?!:;]+$/, '');
-  if (!s) return '';
-  const w = s.split(' '); if (w.length > 9) s = w.slice(0, 9).join(' ') + '…';
-  return /^(how|what|why|when|where)\b/i.test(s) ? s : `“${s}”`;
-}
 let bannerTimer = null;
 function showBackBanner(topic, at, closed = []) {
   const el = $('#backBanner'); if (!el || scrub) return;
@@ -695,7 +702,7 @@ function ask(q, mode = 'fork', extra = {}) {
     dlog('user: asked while looking back: back to the live board,', stayPaused ? 'paused in' : 'carrying on with', lab(parked.turn));
     exitScrub(true); if (stayPaused) setPaused(true); continueParked();   // paused first: nothing of it plays meanwhile
   }
-  const side = { parallel: true, aside: true, topic: q, intro: `You asked: “${clip(q, 90)}”.` };
+  const side = { parallel: true, aside: true, topic: q };   // the answer opens by saying in its own words what was asked (teacher.js)
   if (r.how === 'steer') { if (isPaused()) setPaused(false); return send(q, { ...extra, steer: true }); }
   if (r.how === 'side') return send(q, { ...extra, ...side });
   if (r.how === 'park') return send(q, { ...extra, side: true });

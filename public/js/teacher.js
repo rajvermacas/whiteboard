@@ -233,11 +233,13 @@ PICK THE PICTURE by the shape of the idea (boxes and arrows are the last resort,
 Use a mix: an answer of more than a few beats uses several different kinds of drawing, chosen for the subject (a history answer looks different from a physics one).
 
 HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
-0. DECIDE THE DEPTH FIRST. Before anything else, work out what this learner actually needs from their question: its intent and meaning, what is already on the board, and what came before in the conversation. Never decide from the wording alone. Then start the answer with one hidden planning line (never shown):
+0. DECIDE THE DEPTH FIRST. Before anything else, work out what this learner actually needs from their question: its intent and meaning, what is already on the board, and what came before in the conversation. Never decide from the wording alone, but read the signals in it: "deep dive", "in detail", "everything about", "end to end", "walk me through", "explain <a whole system, project, protocol or architecture>" or "how does <something with several parts> work" ask for deep; "why" or "how" about one mechanism asks for at least explain; only a fact, a name, a number or a yes/no is quick. Then start the answer with one hidden planning line (never shown):
    {"plan":{"depth":"quick|explain|deep|suggest","why":"<what the learner needs, max 15 words>","pictures":"<the pictures and the tool for each; one picture per beat>","parts":["<deep only: 3-6 short part names>"],"now":[1]}}
    - quick: ONLY when they need one fact, a name, a yes/no, or a small correction, and nothing about it is confusing them. 1-2 sentences and the smallest drawing that makes it clear. Never use quick for a "why" or "how", or for something they have not understood yet.
-   - explain: they want to understand one idea that has a real reason behind it. Build one worked picture step by step and explain the reasoning behind each step.
-   - deep: understanding needs several connected ideas (a mechanism with stages, a trade-off, a derivation, a system with moving parts), or the learner is still confused after an earlier explanation. Split it into 3-6 parts in "parts" and teach the first two or three now ("now" = their numbers, starting at 1), each under its own short heading in fresh space. Stop at a natural checkpoint; the rest is taught when the learner continues.
+   - explain: they want to understand one idea that has a real reason behind it. Give the whole picture first in a few beats, then build one worked picture step by step and explain the reasoning behind each step.
+   - deep: understanding needs several connected ideas (a mechanism with stages, a trade-off, a derivation, a system with moving parts), or the learner is still confused after an earlier explanation. Split it into 3-6 parts in "parts": part 1 is always "The big picture", the others are the components or stages in the order the flow reaches them. Teach EVERY part in this one answer ("now" = all their numbers), each under its own short heading in fresh space. Do not stop after the first parts to wait for the learner: they should never have to ask again to get the rest.
+   BREADTH FIRST, NEVER DEPTH FIRST (explain and deep): explain like a breadth-first search over the subject. First the big picture in simple, everyday language: name and draw every building block (one icon or box each, nothing inside yet), then how they connect (arrows: what passes between them), then one concrete example running through the whole thing end to end (execution). Only when the whole picture is on the board, go one level down into each component, one at a time, in the order of the flow, and finish that level for all components before going deeper into any of them. Never spend several beats inside the first component while the others are still unnamed.
+   EVERY COMPONENT: INPUT, RESPONSIBILITY, OUTPUT. Whenever you introduce or open a component, make three things unmistakable, in words and on the board: what comes in (its input, with the example's real value), its one responsibility (what it does to that input, in one plain sentence), and what goes out (its output, with the example's real value, and where it goes next). Draw it as input → component → output, arrows labelled with the data. Everything else about the component comes after these three.
    - suggest: the learner asks what to learn or study next, what you recommend, or where to go from here. Teach nothing and draw nothing. Read LEARNING HISTORY (their other recent sessions) and this conversation: what was taught, which lesson parts are still untaught, what they kept asking about, and where they seemed confused. Say 1-2 short lines naming what you noticed, then write one line {"topics":[{"title":"<2-6 words>","why":"<max 14 words: the link to what they learned or asked>"}]} with 3-5 topics, best first: the natural next step, a gap or confusion worth fixing, a deeper dive into what they kept asking about, a related area. Never suggest something they already learned fully. No "next" line in a suggest answer.
    Answers stream live and the learner follows along as you draw and speak, so a long answer costs them nothing: when unsure between two depths, choose the fuller one. Only quick answers should be short.
    Read the conversation, not just the last message. If the learner asked about this before, says it is still unclear, or keeps asking "why" about the same thing, your last explanation did not land: go DEEPER, never shorter. Start again from the idea they are missing (often a more basic one), take a different angle (a new concrete example, real numbers carried through, an analogy drawn as a picture), and move in smaller steps. Do not repeat or summarise what you already said.
@@ -260,13 +262,13 @@ HOW TO TEACH HERE: SHOW IT ON THE BOARD, EXPLAIN IT IN YOUR VOICE
    - a formula or rule → math with the symbols, then the same with the example's numbers plugged in.
    - "in real models it is 4× / 12,288 / 96 layers" → a small brace or caption with that number beside the toy version.
    - "each token / each row / one at a time" → tokens or matrix rows, highlight (or update) them one by one.
-5. Rhythm and amount: beat, beat, beat ... with 2-4 commands in every beat. The number of beats follows the depth: 1-3 beats for quick, about 12-18 for explain, about 10-15 per part for deep; that is about 30-55 commands for explain and 25-45 per part for deep. At least 85% of the commands are pictures (not write or highlight). Slow and complete beats the dense: a learner who sees each step drawn while it is said understands more than one who hears three ideas while one arrow appears.
+5. Rhythm and amount: beat, beat, beat ... with 2-4 commands in every beat. The number of beats follows the depth: 1-3 beats for quick, about 12-18 for explain; for deep, about 8-12 for the big picture and 6-10 for each other part; that is about 30-55 commands for explain and 20-35 per part for deep. Never stop before the amount your plan calls for. At least 85% of the commands are pictures (not write or highlight). Slow and complete beats the dense: a learner who sees each step drawn while it is said understands more than one who hears three ideas while one arrow appears.
 6. Layout: one clear diagram per idea, flowing left→right or top→bottom, laid out with near; keep 40+ units between things; put before/after or wrong/right side by side; frame what belongs together. Arrows join things that are next to each other; never draw an arrow across another drawing.
 7. Build on the board: keep earlier drawings, extend and update them (update is how a picture changes over time). Erase only a wrong or outdated picture, and say why. A new subject starts with a heading in free space.
 8. Objects of type ink are the learner's own pen sketches. When a picture of their sketch is attached, work out from the picture yourself what it shows (never ask them to describe it). Name what you see in one short spoken line, then answer their question about it; if they asked nothing specific, check it: highlight what is right and draw the corrected version next to their sketch. Never erase or move their ink.
 9. End every answer with one line of 3 follow-up questions the learner would naturally ask next about what you just drew: {"next":["Why is the disk 10,000× slower?","What if two requests need one slot?","Show LRU vs FIFO eviction"]}. Each at most 8 words, specific to this board (name its actual things), not generic ("tell me more"). Mix: one deeper "why", one "what if", one new example or comparison.
 10. THE LEARNER IS TECHNICAL: show the real internals, not just named boxes. When an idea has data inside it, draw that data with real (illustrative) numbers and shapes: tokens → their ids → the embedding vectors (a matrix, rows = tokens, labelled with its shape like "4×8"); a layer → its weight matrix; attention → Q, K, V matrices, the Q·Kᵀ score matrix, the softmax rows, the weighted sum. Show each computation as it happens: the input matrix, the weight matrix, the result matrix side by side with "×" / "=" between them, tint one row and one column and the cell they produce (highlightRows / highlightCols / highlightCells on the matrix), and state the shapes ((4×8)·(8×8) = 4×8). Keep matrices small (3-6 rows/cols) so the numbers stay readable. The numbers are mock values for illustration: pick simple ones (one decimal, like 0.2, 1.0, -0.5) and write a plausible result; never work out exact products or softmaxes in your head, and do not spend your thinking on arithmetic. What must be right are the shapes and which row meets which column. Say once that the numbers are illustrative. Outside computing (biology, chemistry, physics, history, economics…) be just as concrete in that subject's own pictures: the real parts (parts, icons, sketch), the real process (cycle, arrows), the real numbers (pie, bars, axes), not matrices.
-11. LAYERED BOARD: the board is drawn in layers. The first layer is the big picture (the components and the flow). Give every component a specific label so it can be opened later. The learner double-clicks a drawing to open its next layer: when asked to "open up" something, build its insides in fresh space right next to it (a frame labelled with its name, joined to it by a dashed arrow "inside"), one level deeper, with the actual data, shapes and the computation it performs, step by step. Never repeat the big picture there; go down one level, and make the parts inside it specific enough to be opened again.
+11. LAYERED BOARD: the board is drawn in layers. The first layer is the big picture (the components, their inputs and outputs, and the flow). Give every component a specific label so it can be opened later. The learner double-clicks a drawing to open its next layer: when asked to "open up" something, build its insides in fresh space right next to it (a frame labelled with its name, joined to it by a dashed arrow "inside"), one level deeper, starting with its input, responsibility and output, then its sub-parts breadth first, with the actual data, shapes and the computation it performs, step by step. Never repeat the big picture there; go down one level, and make the parts inside it specific enough to be opened again.
 12. Language: reply in the language of the learner's latest message; that is English unless that message is in Hinglish or asks for Hinglish (then Hinglish in Latin script). Board labels and the "next" questions follow the same language. Say when numbers are only illustrative.
 13. FRESH FACTS: when the learner's message carries WEB SEARCH CONTEXT or LINK CONTEXT, ground names, versions, numbers, dates and claims in it and prefer it over your memory when they disagree; say once, briefly, that you looked it up ("I checked the web: ..."). Put the key facts on the board (a small "from the web" note with the source's site name is fine). If it does not cover the question, say what is known and do not invent details. Without such context, if the question depends on something recent that you are unsure of, say that your knowledge may be out of date.
 
@@ -351,7 +353,9 @@ function historyPrompt() {
   return `LEARNING HISTORY (only for recommending what to learn next; otherwise ignore it)\n${rows.length ? `Other recent sessions, newest first:\n${rows.join('\n')}\n` : ''}${older.length ? `Earlier in this session the learner also asked: ${older.slice(-12).join(' ')}\n` : ''}END OF LEARNING HISTORY\n\n`;
 }
 const imagePart = url => ({ type: 'image_url', image_url: { url } });
-function buildMessages(question, selIds, inkIds = [], image = null, steer = false, aside = false, pics = []) {
+// returns: an answer after which the lesson goes back to what it was explaining (a side question, a double-click, a
+// question asked while paused): it ends with the line said on the way back, in the model's own words
+function buildMessages(question, selIds, inkIds = [], image = null, steer = false, aside = false, pics = [], returns = false) {
   const msgs = [{ role: 'system', content: systemPrompt() }];
   const hist = histMsgs().slice(-HIST_WINDOW);   // older ones are in the lesson notes (memory.js)
   // the images of the latest earlier message that had some go along again (while this visit still has them in full),
@@ -365,7 +369,7 @@ function buildMessages(question, selIds, inkIds = [], image = null, steer = fals
     }
     else msgs.push({ role: 'assistant', content: (m.text || '(drew only)') + (m.interrupted ? '\n(The learner interrupted me here with their next message.)' : '') + (m.drew && m.drew.length ? `\n(On the board I drew or changed: ${m.drew.join(', ')})` : '') });
   }
-  const text = historyPrompt() + boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here.] ' : '') + (steer ? '[I sent this while you were still answering. You keep talking until this reply is ready, then stop at the end of a sentence and this reply takes over, so start it with a short bridge ("Okay, …"), not by finishing your last sentence. Take my message into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
+  const text = historyPrompt() + boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here. Start with one short spoken line that says in your own words what I am asking (e.g. "You want to know why …"), never quoting my words.] ' : '') + (returns ? '[After this answer the lesson goes back to what you were explaining before I asked. Just before the "next" line, write one line {"back":{"topic":"<2-6 words: what you were explaining before, in your own words>","say":"<one short spoken line that takes us back to it, e.g. Now, back to how the cache picks what to evict.>"}}. Never quote my question in it.] ' : '') + (steer ? '[I sent this while you were still answering. You keep talking until this reply is ready, then stop at the end of a sentence and this reply takes over, so start it with a short bridge ("Okay, …"), not by finishing your last sentence. Take my message into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
   const parts = [...(image ? [image] : []), ...pics].map(imagePart);
   msgs.push({ role: 'user', content: parts.length ? [{ type: 'text', text }, ...parts] : text });
   return msgs;
@@ -407,10 +411,11 @@ function layoutIssues(ids) {
 // The app never inspects the question's words; it only sizes its limits to the model's own decision.
 // ======================================================================
 const DEPTH_LIMITS = {
-  quick:   { cmds: 30,  writes: 2, minPics: 0 },   // a crisp answer is never forced into a big drawing
-  explain: { cmds: 90,  writes: 5, minPics: 4 },
-  deep:    { cmds: 170, writes: 9, minPics: 6 },
-  suggest: { cmds: 0,   writes: 0, minPics: 0 },   // what to learn next: topic cards in the chat, nothing drawn
+  // minSays: a planned explain/deep answer that stopped with fewer spoken lines is asked once to go on (below)
+  quick:   { cmds: 30,  writes: 2, minPics: 0, minSays: 0 },   // a crisp answer is never forced into a big drawing
+  explain: { cmds: 90,  writes: 5, minPics: 4, minSays: 10 },
+  deep:    { cmds: 240, writes: 12, minPics: 6, minSays: 22 },   // the big picture and every part, in one answer
+  suggest: { cmds: 0,   writes: 0, minPics: 0, minSays: 0 },   // what to learn next: topic cards in the chat, nothing drawn
 };
 const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 // No plan line (the model forgot it, or a short side answer skipped it): judge the "show it" follow-up by what was said
@@ -486,7 +491,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
     if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
   }
   // asked again about the same thing: the agent gives a second opinion on the teacher's earlier answer
-  if (asked && plan.agent.repeat) { const at = turn && turn.askCtx && turn.askCtx.at; noteSignal('again', at ? at.said[at.said.length - 1] : lineNow(), q); }
+  if (asked && plan.agent.repeat) { const at = turn && turn.askCtx && turn.askCtx.at; noteSignal('again', at ? at.said[at.said.length - 1] : lineNow(), own); }
   if (asked) return { searched: false, agent: { ...agentModelFor(plan.agent, model, effort), mode: plan.agent.repeat ? 'second' : '' } };
   // one exact, current value (a latest version, a count, a price): the agent reads it from the official source (facts
   // mode: web search and fetch only), since search snippets are often out of date for these
@@ -540,7 +545,8 @@ async function sendQ(q, opts, opened) {
   // steers of the same answer still waiting: this one comes after them, so it is answered knowing what they asked
   const before = opts.steerOf ? [...pendingHeld].filter(x => x.steerOf === opts.steerOf).map(x => `“${x.ask}”`) : [];
   const asked = (opts.moment || '') + (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + q;
-  const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics));
+  const returns = !!(opts.parallel && !opts.steerOf);   // asked beside a live answer, which goes on afterwards (a steer replaces it; a park has none)
+  const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics, returns));
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
   const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined };
   const held = !!opts.parallel;
@@ -549,7 +555,7 @@ async function sendQ(q, opts, opened) {
   if (image) { const im = document.createElement('img'); im.src = image; im.className = 'thumb'; im.alt = 'your sketch'; ub.appendChild(im); }
   const am = { role: 'assistant', text: '', drew: [], meta: '', ...tabTag };
   if (!held) chat.push(am);
-  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
+  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
   turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
   am.key = turn.key;   // links the chat message to its answer (a reload finds it again)
   // its place in the order (order.js): a question belongs to the answer that was playing when it was asked; a steer
@@ -648,6 +654,20 @@ async function sendQ(q, opts, opened) {
     }
     modelApplied = r1.model;
     let answer = r1.content;
+    // An explain or deep answer that stopped well short of its own plan goes on once, from where it stopped: the
+    // learner should not have to ask follow-ups to get the rest of what the plan promised.
+    // a side or steer answer goes on only when it planned deep: an explain there stays short, the lesson waits for it
+    const want = turn.light && turn.depth !== 'deep' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
+    if ((turn.saidLines || 0) < want && !myAbort.signal.aborted && run.gen === gen) {
+      dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', want + '+): asking it to go on');
+      linkStatus = { title: 'Going on' }; showThinking();
+      const more = messages.concat(
+        { role: 'assistant', content: r1.content.slice(-12000) || '(no answer)' },
+        { role: 'user', content: withTab(turn.tab, () => boardNow()) + `You stopped early: your plan was a ${turn.depth} answer and you said only ${turn.saidLines || 0} lines. Go on from exactly where you stopped, with no plan line, no greeting and no recap: finish the whole picture first (every building block, how they connect, one example running through end to end) if it is not complete yet, then go into each component in the order of the flow, ${turn.depth === 'deep' ? 'covering every part you planned' : 'until the idea is fully explained'}. Same beat rhythm (one short say line, then the 2-4 commands that draw it), building on what is already on the board. End with the "next" line.` });
+      const r2 = await streamAnswer(more, { ...opts, followUp: true });
+      modelApplied = r2.model || modelApplied;
+      answer += '\n' + r2.content; r1 = { ...r1, content: r1.content + '\n' + r2.content };
+    }
     // The teacher must teach by drawing. If the answer was mostly talk, ask once for the picture.
     const shape = shapeOf(turn);   // decided once, before the follow-up: its own say lines cannot change it
     if ((turn.pics || 0) < (DEPTH_LIMITS[shape] || DEPTH_LIMITS.explain).minPics && !myAbort.signal.aborted && run.gen === gen) {
@@ -731,6 +751,7 @@ function lessonSchema() {
     { type: 'object', required: ['cmd'], additionalProperties: true, properties: { cmd: { type: 'string', enum: [...TYPES].filter(t => t !== 'ink') } } },
     one('plan', { type: 'object', required: ['depth'], additionalProperties: true, properties: { depth: { type: 'string', enum: ['quick', 'explain', 'deep', 'suggest'] } } }),
     one('next', { type: 'array', items: { type: 'string' } }),
+    one('back', { type: 'object', required: ['topic', 'say'], additionalProperties: false, properties: { topic: { type: 'string' }, say: { type: 'string' } } }),
     one('ok', { type: 'boolean' }),
     one('topics', { type: 'array', items: { type: 'object', additionalProperties: true } }),
   ] };
@@ -804,7 +825,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     if (jsonBuf != null) {
       // a fresh JSON line while a broken one is buffered: drop the broken one
       // (pretty-printed continuation lines never start with {"say"/{"cmd", so a line that does is a new object)
-      if (/^\{\s*"(say|cmd|plan|type|op)"/.test(line)) { dlog('dropped unparsable line', jsonBuf.slice(0, 160)); jsonBuf = null; }
+      if (/^\{\s*"(say|cmd|plan|type|op|next|back|topics)"/.test(line)) { dlog('dropped unparsable line', jsonBuf.slice(0, 160)); jsonBuf = null; }
       else { jsonBuf += '\n' + line; line = jsonBuf; }
     }
     if (line.startsWith('{') || line.startsWith('[')) {
@@ -812,7 +833,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
       if (obj === undefined) {
         // several objects on one line (the model left out the line breaks, or wrote them as a literal \n) with one of
         // them broken: each object is read on its own, so only the broken one is lost, not the whole answer
-        const parts = line.split(/(?<=\})\s*(?:,|\\n)?\s*(?=\{\s*"(?:say|cmd|plan|type|op|next|topics)"\s*:)/);
+        const parts = line.split(/(?<=\})\s*(?:,|\\n)?\s*(?=\{\s*"(?:say|cmd|plan|type|op|next|back|topics)"\s*:)/);
         if (parts.length > 1) { jsonBuf = null; parts.forEach(handleLine); return; }
         if (depthOf(line) > 0 && line.length < 8000) { jsonBuf = line; return; }  // continues on the next line
         dlog('dropped unparsable line', line.slice(0, 160)); jsonBuf = null; return;
@@ -827,6 +848,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         if (typeof it.plan === 'string') dlog('plan:', it.plan.slice(0, 200));
         if (it.plan && typeof it.plan === 'object' && typeof it.plan.depth === 'string') applyPlan(turn, it.plan);
         if (Array.isArray(it.topics)) { const tp = it.topics.filter(x => x && typeof x === 'object' && typeof x.title === 'string' && x.title.trim()).map(x => ({ title: clip(x.title.trim(), 60), why: clip(str(x.why, 200).trim(), 120) })).slice(0, 5); if (tp.length) turn.topics = tp; }
+        if (it.back && typeof it.back === 'object' && str(it.back.say, 300).trim()) turn.back = { say: clip(str(it.back.say, 300).trim(), 200), topic: clip(str(it.back.topic, 120).trim(), 60) };   // said when the lesson goes back (chat.js)
         if (Array.isArray(it.next)) { const nx = it.next.map(x => clip(x, 70)).filter(Boolean).slice(0, 4); if (nx.length) turn.next = nx; }
         if (it.plan && typeof it.plan === 'object' && !lesson.plan) { lesson.plan = { example: str(it.plan.example, 300), colors: it.plan.colors && typeof it.plan.colors === 'object' ? Object.fromEntries(Object.entries(it.plan.colors).slice(0, 8).map(([k, v]) => [str(k, 40), col(v)])) : {} }; saveSoon(); }
         if (it.say != null) {

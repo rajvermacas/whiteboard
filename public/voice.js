@@ -194,7 +194,7 @@ window.Voice = (() => {
   function pump() {
     while (inflight < MAX_INFLIGHT && wantQ.length) {
       const h = wantQ.shift(); h.started = true; inflight++;
-      synthKokoro(h.text).then(h.res, h.rej).finally(() => { inflight--; pump(); });
+      synthKokoro(h.text).then(h.res, h.rej).finally(() => { h.settled = true; inflight--; pump(); });
     }
   }
   // the next lines in the order they will be said: voice them ahead (and before anything prefetched earlier)
@@ -205,6 +205,20 @@ window.Voice = (() => {
     // move them in front of older prefetches (lines set aside or dropped)
     const mine = wantQ.filter(h => next.includes(h)), rest = wantQ.filter(h => !next.includes(h));
     wantQ.splice(0, wantQ.length, ...mine, ...rest);
+  }
+  // lines voiced in the background without jumping ahead of the lines playing now (a side answer waiting to take
+  // over): queues each one that is not queued yet (again after a stop), and says whether all of them have audio
+  // (a failed line counts: it plays silent)
+  function ready(list) {
+    const mine = (list || []).filter(h => h && h.text && cfg.mode === 'kokoro');
+    // right behind the lesson's next line (so it is not leapfrogged by the lesson's own prefetch) but never before it
+    const fresh = mine.filter(h => !h.started);
+    for (const h of fresh) {
+      if (!h.audio) { h.audio = new Promise((res, rej) => { h.res = res; h.rej = rej; }); h.audio.catch(() => {}); }
+      const i = wantQ.indexOf(h); if (i >= 0) wantQ.splice(i, 1);
+    }
+    wantQ.splice(Math.min(1, wantQ.length), 0, ...fresh); pump();
+    return mine.every(h => h.settled);
   }
 
   // from: start this many seconds into the line (a sentence cut short by looking back carries on where it stopped)
@@ -384,7 +398,7 @@ window.Voice = (() => {
   function stopReading() { if (raCur) { raCur.stop(); raCur = null; } }
 
   return {
-    configure, enabled, unlock, prepare, prefetch, play, stop, position, pause, resume, speakable, describe, preview, setRate, readAloud, stopReading,
+    configure, enabled, unlock, prepare, prefetch, ready, play, stop, position, pause, resume, speakable, describe, preview, setRate, readAloud, stopReading,
     speaking: () => speakingNow,
     status: () => status,
     device: () => 'server',
