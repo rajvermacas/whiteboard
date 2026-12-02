@@ -399,7 +399,13 @@ function releaseHeld(t, idle = false) {
   const blocked = () => scrub || (tabAway && parked) || micBusy() || penMode;
   // looking back (even playing the replay): a ready answer does not wait for the look-back to end. The board goes
   // back to live (the answer that was playing stays set aside, as for any look-back) and this one plays now
-  if (scrub && !(tabAway && parked) && !micBusy() && !penMode) { dlog('ready while looking back: back to the live board to play', lab(t)); exitScrub(false, true); }
+  // Not inside the call that got here: un-pausing while stepping back (showStep) wakes waiters synchronously and still
+  // needs its look-back afterwards. An answer restored after a reload never pulls the learner out (it waits for ▶ / live)
+  if (scrub && !t.wasRestored && !(tabAway && parked) && !micBusy() && !penMode && !t.yankTimer) t.yankTimer = setTimeout(() => {
+    t.yankTimer = null;
+    if (!t.held || !scrub || (tabAway && parked) || micBusy() || penMode) return;
+    dlog('ready while looking back: back to the live board to play', lab(t)); exitScrub(false, true); clearTimeout(t.retryTimer); t.retryTimer = null; t.releasing = false; requestRelease(t);
+  }, 0);
   if (blocked()) {
     t.releasing = false;
     const check = () => { if (!t.held) { t.retryTimer = null; return; } if (blocked()) { t.retryTimer = setTimeout(check, 500); return; } t.retryTimer = null; requestRelease(t); };
@@ -410,7 +416,7 @@ function releaseHeld(t, idle = false) {
   // ones too. Only answers brought back by a page reload wait for ▶: nothing may start talking on its own after a reload.
   if (isPaused() && t.restored) {
     t.releasing = false;
-    if (!t.waitResume) { dlog('restored after a reload, waits for ▶:', lab(t)); t.waitResume = true; t.ready = true; renderPendingPill(); pauseWaiters.push(() => { t.waitResume = false; t.restored = false; if (t.held) requestRelease(t); }); }
+    if (!t.waitResume) { dlog('restored after a reload, waits for ▶:', lab(t)); t.waitResume = true; t.ready = true; renderPendingPill(); pauseWaiters.push(() => { t.waitResume = false; t.restored = false; t.wasRestored = true; if (t.held) requestRelease(t); }); }
     return;
   }
   if (isPaused()) dlog('ready while paused: plays now', lab(t));
