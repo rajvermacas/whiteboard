@@ -176,8 +176,8 @@ function drillInto(id) {
   const name = nameOf(id), topic = `what is inside “${name}”`;
   // the lesson is running: ask in the background and keep teaching; switch over once the answer is actually coming
   // (also while paused: it is answered in the background and takes over once the lesson is playing again)
-  // looking back at an earlier step: the board stays on that step; it is answered in the background and plays once
-  // the learner is back on the live board (releaseHeld waits while looking back)
+  // looking back at an earlier step: the board stays on that step while it is answered in the background; once it is
+  // ready it takes the learner back to the live board and plays (releaseHeld)
   if (scrub || liveBusy() || (isPaused() && liveTurn)) send(q, { parallel: true, topic, pulse: pulseObj(id), intro: `Since you double-clicked “${name}”, here is what is inside it.`, newTab: { tab: activeTab, obj: id } });
   else send(q, { topic, newTab: { tab: activeTab, obj: id } });
 }

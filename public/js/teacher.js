@@ -576,7 +576,7 @@ async function sendQ(q, opts, opened) {
     // the note is "<what> · <time> · <tokens> · <then>"; the time and tokens are filled in live (showThinking below)
     turn.heldUser.note = turn.steerOf ? ['↪ Steering…', 'the teacher goes on until it is ready, then changes course']
       : turn.pausedAsk ? ['⏳ Answering…', 'the lesson stays paused until it is ready']
-      : scrub ? ['⏳ Opening it up…', 'it plays when you go back to the live board']
+      : scrub ? ['⏳ Opening it up…', 'it plays as soon as it is ready: you are taken back to the live board']
       : [opts.aside ? '⏳ Answering on the side…' : '⏳ Opening it up…', 'the lesson goes on until it is ready'];
     w.textContent = turn.heldUser.note.join(' ');
     pendingHeld.add(turn); renderPendingPill();
