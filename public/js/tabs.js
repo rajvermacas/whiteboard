@@ -51,6 +51,7 @@ function switchTabNow(id, why) {
   tabSwitching = true;
   try {
     if (scrub) exitScrub(true);
+    if (!tabs.has(id)) return;   // leaving the look-back dropped the question whose empty tab this was
     if (penMode) setPen(false);
     cancelGesture(); setSelection([]); hideCtxMenu();
     // a sketch waiting to be sent belongs to its tab (ink ids repeat across tabs)
@@ -131,7 +132,7 @@ function closeTab(id) {
   if (gone.has(activeTab)) switchTabNow(tabs.get(id).parent || TAB_MAIN, 'close');
   for (const t of [...pendingHeld]) if (gone.has(t.tab)) { if (t.abort) t.abort.abort(); dropHeld(t); }
   for (const p of pops.slice()) if (gone.has(p.tab)) closePop(p);
-  for (const gid of gone) { tabs.get(gid).layer.remove(); tabs.delete(gid); }
+  for (const gid of gone) { const g = tabs.get(gid); if (g) { g.layer.remove(); tabs.delete(gid); } }   // dropHeld may have removed an empty one
   dlog('tab: closed', gone.size, 'tab(s)');
   renderTabs(); renderBadges(); renderChat(); saveSoon();
 }
@@ -184,23 +185,41 @@ function openAskedTab(turn, title) {
   dlog('tab: the teacher opens a new tab for', lab(turn), JSON.stringify(t.title));
   for (const m of [turn.msg, turn.userMsg].filter(Boolean)) { m.tab = t.id; m.tabTitle = t.title; }
   // the tag on the question and on the answer (the answer's bubble may not be in the chat yet: a side answer)
-  const tag = el => { if (!el || el.querySelector('.tabTag')) return; const x = document.createElement('button'); x.type = 'button'; x.className = 'tabTag'; x.textContent = '↗ ' + t.title; x.title = 'Show this tab'; x.onclick = () => switchTab(t.id); el.appendChild(x); };
+  const tag = el => { if (!el) return; el.querySelectorAll('.tabTag').forEach(o => o.remove()); const x = document.createElement('button'); x.type = 'button'; x.className = 'tabTag'; x.textContent = '↗ ' + t.title; x.title = 'Show this tab'; x.onclick = () => switchTab(t.id); el.appendChild(x); };
   tag(turn.el); tag(turn.heldUser && turn.heldUser.el); if (!turn.heldUser) tag(turn.userEl);
   saveSoon();
   return true;
 }
 
 // a tab opened for an answer that was cancelled before it drew anything: removed (nothing is lost, nothing asks);
-// returns the board it was opened from, or false when it stays
-function dropEmptyTab(id) {
+// returns the board it was opened from, or false when it stays. owner: the question it was opened for (it does not
+// keep its own tab), and the learner on that empty tab is taken back to the board it was opened from
+function dropEmptyTab(id, owner = null) {
   const t = tabs.get(id);
-  if (!t || id === TAB_MAIN || id === activeTab || t.objs.size || t.steps.length) return false;
-  const used = x => x && x.tab === id;
-  if ([...tabs.values()].some(x => x.parent === id) || [...pendingHeld].some(used) || forks.some(f => used(f.turn)) || used(liveTurn) || queue.some(it => used(it.turn)) || pops.some(p => p.tab === id)) return false;
+  if (!t || id === TAB_MAIN || (id === activeTab && !owner)) return false;
+  const shown = id === activeTab;
+  if ((shown ? objs : t.objs).size || (shown ? steps : t.steps).length) return false;
+  const used = x => x && x.tab === id, other = x => x !== owner && used(x);
+  if ([...tabs.values()].some(x => x.parent === id) || [...pendingHeld].some(other) || other(liveTurn) || forks.some(f => used(f.turn)) || queue.some(it => used(it.turn)) || (currentItem && used(currentItem.turn)) || pops.some(p => p.tab === id)) return false;
+  if (shown) switchTabNow(tabs.has(t.parent) ? t.parent : TAB_MAIN, 'its question ended before it drew');
+  if (id === activeTab) return false;
   t.layer.remove(); tabs.delete(id);
   dlog('tab: removed the empty tab', JSON.stringify(t.title));
   renderTabs(); renderBadges(); saveSoon();
   return tabs.has(t.parent) ? t.parent : TAB_MAIN;   // the board it was opened from
+}
+// the question ended (cancelled, stopped, failed) before drawing on the tab opened for it (a side question, a new tab
+// the planner opened, or a double-click / popup hand-off): that tab goes
+function dropOwnTab(turn) {
+  if (!(turn.askedTab || turn.ownTab) || !turn.tab) return;
+  const back = dropEmptyTab(turn.tab, turn); if (back) forgetTab(turn, back);
+}
+// the model is told it draws on the new empty tab opened for its answer, not on the board it was asked from
+function ownBoardNote(messages, turn, why) {
+  const t = tabs.get(turn.tab), from = tabTitle(t.parent) || 'Main';
+  const note = `[THIS ANSWER IS DRAWN ON ITS OWN BOARD: ${why}, so this is a new, empty tab named “${t.title}”, opened from the “${from}” board. BOARD NOW above is the “${from}” board, which stays behind: talk about it if it helps, but draw nothing there and do not use near with its ids. Start at the top-left of this empty tab, big and clear.]\n`;
+  const last = messages[messages.length - 1];
+  if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
 }
 
 // ---- saving and loading ----

@@ -478,7 +478,6 @@ function cancelHeld(t) {
   dlog('user: cancelled', lab(t), t.streamDone ? '(its answer was ready)' : t.ready ? '(its answer was arriving)' : '(before its answer started)');
   t.cancelled = true; dropHeld(t, 'cancelled');
   if (t.abort && !t.streamDone) t.abort.abort();
-  const back = t.tab && dropEmptyTab(t.tab); if (back) forgetTab(t, back);
   saveSoon();
 }
 function dropHeld(t, why = 'stopped') {
@@ -486,6 +485,7 @@ function dropHeld(t, why = 'stopped') {
   dlog('background answer dropped:', lab(t), '·', why); t.dropped = true; if (waitingFor === t) waitingFor = null;
   pendingHeld.delete(t); t.held = null; renderPendingPill(); updateSendBtn(); kickHeads();   // the next in its queue may go now
   if (t.pulse) { t.pulse.remove(); t.pulse = null; }
+  dropOwnTab(t);
   if (t.heldUser) { t.heldUser.el.classList.remove('pending'); t.heldUser.wait.textContent = why === 'cancelled' ? '✕ cancelled' : `✕ not opened (${why})`; if (t.heldUser.cancel) t.heldUser.cancel.remove(); }
 }
 function renderPendingPill() {
@@ -769,7 +769,7 @@ function stopAll(dropPark = true, why = '', keepHeld = false) {
   if (scrub) scrub.playing = false;
   if (abortCtl) { abortCtl.abort(); abortCtl = null; }
   if (dropPark) dropParked(true);
-  if (!keepHeld) { switchReq = null; [...pendingHeld].forEach(t => { if (t.abort) t.abort.abort(); dropHeld(t); }); waitingFor = null; }
+  if (!keepHeld) { switchReq = null; [...pendingHeld].reverse().forEach(t => { if (t.abort) t.abort.abort(); dropHeld(t); }); waitingFor = null; }   // newest first: a nested side tab goes before its parent
   // unpaused only after the side answers are dropped: un-pausing wakes the ones waiting for ▶, and one would take over
   // (and play, even in a new session after a reload) before it could be dropped
   if (isPaused()) setPaused(false);

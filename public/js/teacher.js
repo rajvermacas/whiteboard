@@ -494,12 +494,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
   const t0 = Date.now(), plan = await post('plan');
   const asked = plan.agent && plan.agent.use;
   dlog('web search plan:', `${plan.search ? (plan.exact ? 'exact facts' : 'search') : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent${plan.agent.repeat ? ' (second opinion: asked again)' : ''} asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
-  if (plan.tab && turn && openAskedTab(turn, clip(plan.tab, 40))) {
-    const t = tabs.get(turn.tab), from = tabTitle(t.parent) || 'Main';
-    const note = `[THIS ANSWER IS DRAWN ON ITS OWN BOARD: I asked for a new tab, so this is a new, empty tab named “${t.title}”, opened from the “${from}” board. BOARD NOW above is the “${from}” board, which stays behind: talk about it if it helps, but draw nothing there and do not use near with its ids. Start at the top-left of this empty tab, big and clear.]\n`;
-    const last = messages[messages.length - 1];
-    if (Array.isArray(last.content)) { const x = last.content.find(p => p.type === 'text'); x.text = x.text + '\n' + note; } else last.content += '\n' + note;
-  }
+  if (turn && plan.tab && openAskedTab(turn, clip(plan.tab, 40))) ownBoardNote(messages, turn, 'I asked for a new tab');
   // asked again about the same thing: the agent gives a second opinion on the teacher's earlier answer
   if (asked && plan.agent.repeat) { const at = turn && turn.askCtx && turn.askCtx.at; noteSignal('again', at ? at.said[at.said.length - 1] : lineNow(), own); }
   if (asked) return { searched: false, agent: { ...agentModelFor(plan.agent, model, effort), mode: plan.agent.repeat ? 'second' : '' } };
@@ -593,6 +588,8 @@ async function sendQ(q, opts, opened) {
     // answers that got ready earlier in this pause and wait for ▶ come first (the order asked): they play now too
     if (turn.pausedAsk) for (const x of pendingHeld) if (x.waitResume) { x.waitResume = false; requestRelease(x); }
   }
+  // a side question is answered on its own new tab (in the tab strip, with its own steps to look back at later)
+  if ((opts.aside || opts.side) && !into && !opts.steer && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
   renderChips(); saveSoon();
 
   let model = settings.model || (models[0] && models[0].id);
@@ -644,7 +641,7 @@ async function sendQ(q, opts, opened) {
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
     const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
     const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, effort);
-    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, pre.agent.mode || '', ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.tab,
+    if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, pre.agent.mode || '', ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.askedTab && tabs.has(turn.tab) ? tabs.get(turn.tab).parent : turn.tab,
       () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } }, turn.askCtx);
     const searched = pre.searched;
     linkStatus = null; showThinking();
@@ -719,7 +716,6 @@ async function sendQ(q, opts, opened) {
         : code === 'network' || err instanceof TypeError ? 'Cannot reach the local server. Is `npm start` still running?'
         : `Something went wrong (${code})${err.message ? ': ' + err.message : ''}`;
       if (turn.held) dropHeld(turn, code === 'no_lines' ? 'the answer had nothing to say or draw' : 'failed: ' + code);
-      if (turn.askedTab && turn.tab) { const back = dropEmptyTab(turn.tab); if (back) forgetTab(turn, back); }   // the tab opened for it is still empty
       const em = { role: 'error', text }; chat.push(em); bubble(em);
     }
   } finally {
@@ -730,6 +726,7 @@ async function sendQ(q, opts, opened) {
     streaming = activeStreams > 0; turn.streamDone = true;
     if (!myAbort.signal.aborted) { outlineStreamed(turn, failed); updateNotes(); }
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
+    if (failed) dropOwnTab(turn);   // stopped or failed before drawing: the tab opened for it goes
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();
     const finalize = (final) => {
