@@ -529,6 +529,7 @@ async function updateCmd(c, run, animate) {
   if (isFreeArrow(merged)) { const why = freeArrowBlocked(merged); if (why) { c.failed = why; dlog(why); return; } }
   else if (merged.cmd === 'arrow' && !('curve' in fields)) routeArrow(merged);   // a curve the teacher set on purpose is kept
   if (animate && !instantMode() && run.gen === gen) { await ensureVisible(bbOf(o), run); await tween(220 / speed(), t => { o.g.style.opacity = 1 - t; }, run); }
+  if (objs.get(c.id) !== o || o.g.parentNode !== layerObj) return;   // the board was cleared or redrawn while it faded (a new session, a jump)
   const built = buildGroup(merged); if (!built) return;
   layerObj.insertBefore(built.g, o.g); o.g.remove();
   const oldTarget = o.cmd.cmd === 'highlight' ? o.cmd.target : null;

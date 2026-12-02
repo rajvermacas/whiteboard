@@ -427,7 +427,7 @@ const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 // forced into a big drawing. A main answer with no picture still gets exactly one drawing request ("teach by drawing").
 // The command limits (limitsOf) still fall back to explain on purpose: they are only ceilings, so they are not relaxed.
 const SHORT_SAYS = 3;
-const shapeOf = turn => turn.depth || (((turn.light || turn.pics) && (turn.saidLines || 0) <= SHORT_SAYS) ? 'quick' : 'explain');   // turn.saidLines: counted as lines stream in (turn.text is only typed later)
+const shapeOf = turn => turn.depth || ((((turn.light && !turn.steersMain) || turn.pics) && (turn.saidLines || 0) <= SHORT_SAYS) ? 'quick' : 'explain');   // turn.saidLines: counted as lines stream in (turn.text is only typed later)
 function applyPlan(turn, plan) {
   const depth = ['quick', 'explain', 'deep', 'course', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
   turn.depth = depth;
@@ -549,7 +549,19 @@ async function sendQ(q, opts, opened) {
   }
   // steers of the same answer still waiting: this one comes after them, so it is answered knowing what they asked
   const before = opts.steerOf ? [...pendingHeld].filter(x => x.steerOf === opts.steerOf).map(x => `“${x.ask}”`) : [];
-  const asked = (opts.moment || '') + (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + q;
+  // a steer changes the road, not the destination: the model is told the question the steered answer set out to
+  // answer, the steers that already changed how (or what) it teaches, and what the answer it replaces still meant to say
+  // (not when an earlier steer of it is still waiting: that one replaces it first and may have dropped those lines)
+  // (a steer sent while nothing plays replaces the answer it was sent in, without waiting for a sentence end)
+  const up = x => x.steerOf || x.steerBase || null;   // steerBase: the answer a steer sent while nothing played replaced
+  let root = opts.steerOf || (opts.steer ? askedIn : null); const steers = [];
+  while (root && up(root)) { steers.unshift(`“${clip(root.ask, 120)}”`); root = up(root); }
+  // a steer carried over a reload keeps its goal (the answers it steered were not saved with it)
+  let rootAsk = root && root.ask;
+  if (root && root.goalAsk) { steers.unshift(...(root.goalSteers || []), `“${clip(root.ask, 120)}”`); rootAsk = root.goalAsk; }
+  const left = opts.steerOf && !before.length ? queue.filter(it => it.turn === opts.steerOf && it.say).map(it => `“${clip(it.say, 120)}”`) : [];
+  const goal = root ? `[The question your answer sets out to answer: “${clip(rootAsk, 200)}”${steers.length ? `, as I since steered it with ${steers.join(' and then ')}` : ''}.${left.length ? ` You still meant to say: ${left.slice(0, 12).join(' ')}${left.length > 12 || !opts.steerOf.streamDone ? ' and more' : ''} (some of it may be said before your reply takes over).` : ''} My messages change how you get there, not where: unless one of them asks you to stop, or to drop or change that question, teach everything it still needs, to the end.] ` : '';
+  const asked = (opts.moment || '') + (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + goal + q;
   const returns = !!(opts.parallel && !opts.steerOf);   // asked beside a live answer, which goes on afterwards (a steer replaces it; a park has none)
   const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics, returns));
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
@@ -562,12 +574,16 @@ async function sendQ(q, opts, opened) {
   if (!held) chat.push(am);
   const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
   turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
+  // a steer of an answer that nothing goes back to afterwards (not a side answer or a drill) is the lesson itself now
+  turn.steersMain = !!opts.steer && !(root && ((root.light && !root.steersMain) || root.aside || root.ownTab)); turn.steerBase = opts.steer && !opts.steerOf ? askedIn : null;
+  if (opts.steer && root) { turn.goalAsk = rootAsk; turn.goalSteers = steers; }
   am.key = turn.key;   // links the chat message to its answer (a reload finds it again)
   // its place in the order (order.js): a question belongs to the answer that was playing when it was asked; a steer
   // takes the place of the answer it steers (and the questions waiting inside that one move to it)
   turn.seq = ++askSeq;
   if (opts.steerOf) { turn.parentTurn = askedIn; turn.steerOf = askedIn; }   // waits inside the answer it steers; replaces it when it takes over
-  else if (opts.steer && askedIn) { turn.parentTurn = askedIn.parentTurn || null; reparentQuestions(askedIn, turn); }
+  // (an answer set aside, e.g. carried over a reload and not yet continued, is replaced too: it never comes back)
+  else if (opts.steer && askedIn) { turn.parentTurn = askedIn.parentTurn || null; reparentQuestions(askedIn, turn); if (parked && parked.turn === askedIn) dropParked(); }
   else turn.parentTurn = held ? askedIn || null : null;
   addToTree(turn, q, opts, askedIn);
   const body = turn.el.querySelector('.body'); body.classList.add('thinking');
@@ -665,9 +681,11 @@ async function sendQ(q, opts, opened) {
     let answer = r1.content;
     // An explain or deep answer that stopped well short of its own plan goes on once, from where it stopped: the
     // learner should not have to ask follow-ups to get the rest of what the plan promised.
-    // a side or steer answer goes on only when it planned deep: an explain there stays short, the lesson waits for it
-    const want = turn.light && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
-    if ((turn.saidLines || 0) < want && !myAbort.signal.aborted && run.gen === gen) {
+    // a side answer goes on only when it planned deep: an explain there stays short, the lesson waits for it. A steer
+    // of the main answer is the lesson itself now, so it goes on like a main answer. One still waiting to take over
+    // goes on too (another answer taking over meanwhile changed gen, not its place)
+    const want = turn.light && !turn.steersMain && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
+    if ((turn.saidLines || 0) < want && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
       dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', want + '+): asking it to go on');
       linkStatus = { title: 'Going on' }; showThinking();
       const more = messages.concat(

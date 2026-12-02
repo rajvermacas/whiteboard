@@ -187,12 +187,13 @@ function exitScrub(keepCamera = false, keepHeld = false) {
 // Show step i. animate=false: the board as it is after step i. animate=true: everything before i, then draw i with narration.
 // stopAt: the step an answer was cut in is played only as far as it got: its voice stops at stopAt seconds into the
 // sentence (where it was cut) and its drawing is paced to end there.
+let replayId = 0;   // the step replaying now (an older one ending does not end it)
 async function showStep(i, animate, stopAt = null) {
   if (i < 0 || i >= steps.length) return;
   if (!scrub || i < scrub.i) { const m = momentOf(i); if (m) noteLookback(m.said[m.said.length - 1]); }   // went back: that line did not land
   enterScrub();
   gen++; if (isPaused()) setPaused(false); Voice.stop(); narrationDone = Promise.resolve(); finishTyping();
-  const run = { gen }, token = ++scrub.token;
+  const run = { gen }, look = scrub, token = ++scrub.token;   // look: this look-back (a later one starts its tokens again)
   // the last step also shows the learner's own edits that came after it, so it matches the live board
   const last = navSteps().pop(), reach = j => j === last ? steps.length - 1 : j;
   const target = animate ? i - 1 : reach(i);
@@ -201,23 +202,27 @@ async function showStep(i, animate, stopAt = null) {
   scrub.applied = target; scrub.i = i;
   updateEmpty(); updateTimeline(); showCaption(steps[i].say);
   if (!animate) return;
-  lastUserCamera = 0; replaying = true; updateSendBtn();
+  const rid = ++replayId; lastUserCamera = 0; replaying = true; updateSendBtn();
+  try { await animateStep(i, stopAt, run, look, token, reach); } finally { if (rid === replayId) { replaying = false; updateSendBtn(); } }   // a newer step replaying keeps it on   // however it ends (a new session cleared the steps meanwhile), the replay is over
+}
+async function animateStep(i, stopAt, run, look, token, reach) {
+  const mine = () => scrub && scrub === look && scrub.token === token;
   let narration = null;
   if (steps[i].say && Voice.enabled()) narration = Voice.play(Voice.prepare(steps[i].say));
   const started = narration ? await narration : null;
+  if (!mine() || !steps[i]) return;   // jumped, or the lesson was cleared, while its voice was made
   const cut = started && started.duration && stopAt != null && started.audio > 0 ? Math.min(1, stopAt / started.audio) : 1;
   beginPace(started && started.duration ? started.duration * cut : steps[i].say.length / SPEAK_CPS);
   const cmds = steps[i].cmds;
   for (let j = 0; j < cmds.length; j++) { if (run.gen !== gen) break; setPaceShare(cmds.length - j); await replayRun(steps[i], cmds[j], run, true); paceShare = null; }
-  if (!scrub || scrub.token !== token) { replaying = false; updateSendBtn(); return; } // a newer jump took over
-  if (run.gen === gen) { if (started) await (cut < 1 ? voiceReaches(started, stopAt) : started.done); for (let j = i + 1; j <= reach(i); j++) for (const c of steps[j].cmds) await replayRun(steps[j], c, run, false); scrub.applied = reach(i); }
+  if (!mine()) return;   // a newer jump took over
+  if (run.gen === gen) { if (started) await (cut < 1 ? voiceReaches(started, stopAt) : started.done); if (!mine()) return; for (let j = i + 1; j <= reach(i); j++) for (const c of steps[j].cmds) await replayRun(steps[j], c, run, false); scrub.applied = reach(i); }
   else { // stopped mid-step: finish the step instantly so the board is consistent
     const r2 = { gen };
     resetBoard(); scrub.applied = -1;
     for (let j = 0; j <= reach(i); j++) for (const c of steps[j].cmds) await replayRun(steps[j], c, r2, false);
     scrub.applied = reach(i);
   }
-  replaying = false; updateSendBtn();
 }
 // the narration has got to `at` seconds into its sentence (or ended, or was stopped): it is stopped there
 async function voiceReaches(started, at) {

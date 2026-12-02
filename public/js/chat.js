@@ -591,7 +591,7 @@ function dropParked(all = false) {
   while (parked) {
     const p = popFork();
     reparentQuestions(p.turn, p.turn.parentTurn);   // questions asked inside it now wait in the answer it was asked in
-    for (const x of pendingHeld) if (x.steerOf === p.turn) x.steerOf = null;   // a steer of it has nothing left to cut
+    for (const x of pendingHeld) if (x.steerOf === p.turn) { x.steerOf = null; x.steersMain = false; }   // a steer of it has nothing left to cut
     if (p.abort && !p.turn.streamDone) p.abort.abort();
     p.turn.parkedQ = null; p.turn.msg.interrupted = true;
     if (!all) break;
