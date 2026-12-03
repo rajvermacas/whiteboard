@@ -481,10 +481,12 @@ foreignObject .katex { font-size: 1em; }
 .sessWrap:focus { outline: none; }
 
 /* the lesson's to-do list (todo.js) */
-#todoPanel { flex: 0 0 auto; max-height: 26%; overflow: auto; margin: 8px 10px 0; padding: 6px 10px 8px; background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.05); font-size: 13px; }
+#todoPanel { flex: 0 0 auto; max-height: 26%; overflow: auto; margin: 8px 10px 0; padding: 0 0 2px; background: #fff; border: 1px solid #e3e6ea; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.05); font-size: 13px; }
 #todoPanel[hidden] { display: none; }
-#todoPanel .todoGoal { font-weight: 600; color: #57606a; margin-bottom: 4px; }
-#todoPanel .todoList { list-style: none; margin: 0; padding: 0; }
+#todoPanel .todoGoal { display: flex; justify-content: space-between; gap: 10px; width: 100%; border: 0; background: none; padding: 7px 10px; font: inherit; font-weight: 600; color: #57606a; cursor: pointer; text-align: left; }
+#todoPanel .todoLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#todoPanel .todoCaret { flex: 0 0 auto; }
+#todoPanel .todoList { list-style: none; margin: 0; padding: 0 10px 6px; }
 #todoPanel .todoList li { padding: 2px 0; color: #24292f; }
 #todoPanel .todo-done { color: #8c959f; text-decoration: line-through; }
 #todoPanel .todo-doing { color: #1d6fb8; font-weight: 600; }

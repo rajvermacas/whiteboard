@@ -84,15 +84,25 @@ function todoPrompt() {
   return `\n${t.course ? 'COURSE' : 'LESSON'} TO-DO LIST (your plan for this ${t.course ? 'course: its tasks are its chapters, one per answer' : 'lesson'}; ${left ? `${left} task${left > 1 ? 's' : ''} still to teach` : 'no task left to teach'}):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. ${mark[x.s]} ${x.task}`).join('\n')}\n`;
 }
 
-// the checklist in the chat; an unfinished task can be clicked to have it taught now
+// the checklist in the chat; an unfinished task can be clicked to have it taught now. Its header folds it away (▾/▸ on
+// the right, like the Questions panel), and that choice is remembered
+let todoOpen = true; try { todoOpen = localStorage.getItem('wbt.todoOpen') !== '0'; } catch {}
 function renderTodo() {
   const el = document.getElementById('todoPanel'); if (!el) return;
   const t = lesson && lesson.todo;
   if (!t || !t.items.length) { el.hidden = true; el.replaceChildren(); return; }
   el.hidden = false;
-  const head = document.createElement('div'); head.className = 'todoGoal';
+  const head = document.createElement('button'); head.type = 'button'; head.className = 'todoGoal';
+  head.setAttribute('aria-expanded', String(todoOpen)); head.title = `${todoOpen ? 'Hide' : 'Show'} the plan`;
   const done = t.items.filter(x => x.s === 'done').length, all = t.items.filter(x => x.s !== 'dropped').length;
-  head.textContent = `${t.course ? 'Course' : 'Plan'} · ${done}/${all} · ${t.goal || ''}`;
+  const doing = t.items.find(x => x.s === 'doing');
+  const label = document.createElement('span'); label.className = 'todoLabel';
+  // folded: the task being taught still shows in the header
+  label.textContent = `${t.course ? 'Course' : 'Plan'} · ${done}/${all} · ${todoOpen || !doing ? t.goal || '' : '▶ ' + doing.task}`;
+  const caret = document.createElement('span'); caret.className = 'todoCaret'; caret.textContent = todoOpen ? '▾' : '▸'; caret.setAttribute('aria-hidden', 'true');
+  head.append(label, caret);
+  head.onclick = () => { todoOpen = !todoOpen; try { localStorage.setItem('wbt.todoOpen', todoOpen ? '1' : '0'); } catch {} renderTodo(); el.querySelector('.todoGoal').focus(); };   // the new header keeps the keyboard focus
+  if (!todoOpen) { el.replaceChildren(head); return; }
   const list = document.createElement('ol'); list.className = 'todoList';
   t.items.forEach((x, i) => {
     const li = document.createElement('li'); li.className = 'todo-' + x.s;
