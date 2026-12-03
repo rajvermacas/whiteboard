@@ -1,44 +1,20 @@
 // What Boardy keeps knowing about the lesson beyond the last few messages, given to the teacher with every question:
-//  - the outline: which parts were really taught (their lines played), not only planned
 //  - what the learner found hard, from what they did (looked back, slowed down, asked again, said it was unclear)
 //  - the conversation itself, in full, until it grows near the model's limit; then the older part is compacted into one
 //    structured summary (the way Claude Code compacts a long session), and the conversation goes on after it
 
-// ---------------------------------------------------------------- outline
-// A deep answer's plan says which parts it teaches (applyPlan): they are "being taught" until every line that answer
-// streamed has played (lines: set when its stream ends), and only then done
-const playedLines = key => steps.filter(st => st.t === key && st.by === 'teacher' && st.say).length;   // a line said again on coming back is not recorded again
-function settleOutline() {
-  const o = lesson && lesson.outline, p = o && o.pending;
-  if (!p || p.lines == null || playedLines(p.key) < p.lines) return;   // lines null: still streaming, or stopped before its end (so not taught)
-  o.done = Math.max(o.done, p.upTo); delete o.pending; dlog('outline: part', p.upTo, 'taught (all its lines played)'); saveSoon();
-}
-function outlineStreamed(turn, failed) {
-  const p = lesson && lesson.outline && lesson.outline.pending;
-  if (p && p.key === turn.key && failed) { delete lesson.outline.pending; saveSoon(); return; }   // it failed: that part is not taught (and the course does not move on)
-  if (p && p.key === turn.key) { p.lines = turn.saidLines || 0; settleOutline(); const g = gen; setTimeout(() => { if (gen === g) nextChapter(); }, 1500); }   // its lines may all have played before the stream ended
-}
-// A course goes on by itself: once a chapter has played to its end, the next one is asked for, unless the learner is
-// doing something else (a question waiting or set aside, paused, looking back, dictating, drawing, another lesson part
-// running). ■ stop stops it (courseHalted); the "Continue: chapter N" chip still works any time
+// ---------------------------------------------------------------- a course goes on by itself
+// Its chapters are the lesson's to-do list (applyPlan). Once a chapter has played to its end, the next unfinished one is
+// asked for, unless the learner is doing something else (a question waiting or set aside, paused, looking back,
+// dictating, drawing, another answer running). ■ stop stops it (courseHalted); the Continue chip still works any time
 let courseHalted = false;   // ■ stop pressed: no chapter starts by itself until the learner asks something (chat.js ask)
-const courseNextQ = o => `Continue the course with chapter ${o.done + 1}: ${o.parts[o.done]}.`;
+const courseNextQ = nx => `Continue the course with chapter ${nx.n}: ${nx.task}.`;
 function nextChapter() {
-  settleOutline();
-  const o = lesson && lesson.outline;
-  if (courseHalted || !o || !o.course || o.pending || o.done >= o.parts.length) return;
+  const t = lesson && lesson.todo, nx = todoNext();
+  if (courseHalted || !t || !t.course || !nx) return;
   if (queueRunning || streamingLive() || pendingHeld.size || parked || isPaused() || scrub || micBusy() || penMode || sendsPending) return;
-  dlog('course: chapter', o.done, 'done, starting chapter', o.done + 1, 'of', o.parts.length);
-  ask(courseNextQ(o));
-}
-function outlinePrompt() {
-  settleOutline();
-  const o = lesson && lesson.outline;
-  if (!o || o.done >= o.parts.length) return '';
-  const p = o.pending, said = p ? playedLines(p.key) : 0;
-  const mark = i => i < o.done ? '✓' : p && i < p.upTo ? '▶' : '·';
-  const unit = o.course ? 'chapters' : 'parts';
-  return `\n${o.course ? 'COURSE' : 'LESSON'} IN PROGRESS (✓ taught: ${o.done} of ${o.parts.length} ${unit}${p ? `; ▶ started, not finished: ${said} line${said === 1 ? '' : 's'} of it played so far, so do not treat it as taught` : ''}):\n${o.parts.map((x, i) => `${mark(i)} ${i + 1}. ${x}`).join('\n')}\n`;
+  dlog('course: starting chapter', nx.n, 'of', t.items.length);
+  ask(courseNextQ(nx));
 }
 
 // ---------------------------------------------------------------- what the learner found hard
@@ -76,7 +52,7 @@ function signalsPrompt() {
 // the next request would pass COMPACT_AT of the lesson's budget, the older messages are folded, in the background, into
 // one structured summary (lesson.compact.summary; each folded message gets m.folded). The summary then starts the
 // history, the recent messages and every answer still playing (or set aside to go on) stay word for word, and the
-// to-do list, outline and board always go with each question anyway. Until the summary is back the full history is
+// to-do list and board always go with each question anyway. Until the summary is back the full history is
 // still sent: the budget is at most half of the model's context, so the rest is room to spare.
 const COMPACT_BUDGET = 80000, COMPACT_AT = 0.85, COMPACT_KEEP = 0.25;   // tokens; start at 85% of it; keep word for word about 25% of what it leaves for the conversation
 const IMAGE_TOKENS = 1600;   // about what one attached picture costs

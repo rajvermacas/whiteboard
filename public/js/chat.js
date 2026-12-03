@@ -113,14 +113,11 @@ function renderChips() {
     if (!lesson.autoName) dynamic('start', [lesson.topic]);
   } else {
     const last = [...chat].reverse().find(m => m.role === 'assistant');
-    // a course's next chapter already on its way (it starts by itself): no chip to ask for it again
-    const o = lesson.outline, more = o && o.done < o.parts.length && !(o.course && (o.pending || sendsPending || streamingLive() || queueRunning));
     if (last && last.topics) { last.topics.forEach((t, i) => add('📚 ' + t.title, null, i === 0, () => startTopic(t))); return; }
-    if (more) add(`Continue: ${o.course ? 'chapter ' : ''}${o.done + 1}. ${o.parts[o.done]}`, o.course ? courseNextQ(o) : `Continue the lesson with part ${o.done + 1}: ${o.parts[o.done]}.`, true);
-    // no outline: the lesson's to-do list still has tasks to teach (not while the next answer is on its way)
-    const nt = !more && !sendsPending && !streamingLive() && !queueRunning && !parked && !isPaused() && !pendingHeld.size && todoNext();
-    if (nt) add(`Continue: ${nt.task}`, `Continue the lesson: teach task ${nt.n} of the plan, ${nt.task}.`, true);
-    if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !more && !nt));
+    // the lesson's to-do list (a course's chapters) still has tasks to teach (not while the next answer is on its way)
+    const nt = !sendsPending && !streamingLive() && !queueRunning && !parked && !isPaused() && !pendingHeld.size && todoNext();
+    if (nt) add(lesson.todo.course ? `Continue: chapter ${nt.n}. ${nt.task}` : `Continue: ${nt.task}`, lesson.todo.course ? courseNextQ(nt) : `Continue the lesson: teach task ${nt.n} of the plan, ${nt.task}.`, true);
+    if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !nt));
     else if (last && last.text && !streamingLive()) dynamic('after', []);
   }
 }

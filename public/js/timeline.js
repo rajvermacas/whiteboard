@@ -148,7 +148,7 @@ function momentNote(m) {
   const earlier = m.said.slice(-7, -1);
   return `[Where the lesson was when I asked: ${earlier.length ? `you had said “${earlier.join(' ')}” and then ` : 'you '}were on the line “${m.said[m.said.length - 1]}”${m.drawn.length ? `, drawing ${m.drawn.join(', ')}` : ''}. When my question says it, this, that or here, I mean that point (that line and what was drawn with it), unless I say otherwise.] `;
 }
-function recordSay(turn, say) { steps.push({ say, by: 'teacher', cmds: [], t: turn.key }); trimSteps(); updateTimeline(); settleOutline(); }
+function recordSay(turn, say) { steps.push({ say, by: 'teacher', cmds: [], t: turn.key }); trimSteps(); updateTimeline(); }
 function recordCmd(turn, c) {
   let st = steps[steps.length - 1];
   if (!st || st.by !== 'teacher' || st.t !== turn.key) { st = { say: '', by: 'teacher', cmds: [], t: turn.key }; steps.push(st); }
@@ -428,7 +428,7 @@ function applySession(d) {
   closeAllPops();
   stopAll(); liveTurn = null; scrub = null; document.body.classList.remove('scrubbing'); resetTabs(); resetBoard(); resetTree();
   steps = Array.isArray(d.steps) ? d.steps : (d.objs && d.objs.length ? [{ say: '', by: 'teacher', cmds: d.objs.map(c => ({ ...c, _placed: true })), t: 'base' }] : []);
-  lesson = d.lesson; sessionCreatedAt = d.createdAt || new Date().toISOString();
+  lesson = d.lesson; todoFromOutline(lesson); sessionCreatedAt = d.createdAt || new Date().toISOString();
   chat = Array.isArray(d.chat) ? d.chat : [];
   clearAttachments();   // after the swap, so the chips are not built from the old chat
   for (const raw of d.objs || []) {

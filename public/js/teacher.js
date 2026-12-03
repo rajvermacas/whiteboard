@@ -148,31 +148,48 @@ const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 // The command limits (limitsOf) still fall back to explain on purpose: they are only ceilings, so they are not relaxed.
 const SHORT_SAYS = 3;
 const shapeOf = turn => turn.depth || ((((turn.light && !turn.steersMain) || turn.pics) && (turn.saidLines || 0) <= SHORT_SAYS) ? 'quick' : 'explain');   // turn.saidLines: counted as lines stream in (turn.text is only typed later)
-function applyPlan(turn, plan) {
+// A deep or course answer's plan names its parts: they ARE the lesson's to-do list (todo.js), made here, so the panel,
+// the Continue chip and the course going on by itself all follow one plan. Returns the progress op for the part it
+// starts with (queued in stream order); the parts it teaches are marked done once all its lines have played (send).
+function applyPlan(turn, plan, replay) {
   const depth = ['quick', 'explain', 'deep', 'course', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
   turn.depth = depth;
   dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160));
-  if (depth !== 'deep' && depth !== 'course') return;
+  if (depth !== 'deep' && depth !== 'course') return null;
   const course = depth === 'course';
   // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
-  let parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 48)).filter(Boolean).slice(0, course ? 12 : 8);
-  if (parts.length < 2) return;
-  let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1 && n <= parts.length);
-  settleOutline();
-  // going on with a course keeps its chapters as planned, even if this answer words them differently
-  const inCourse = lesson.outline && lesson.outline.course && lesson.outline.done < lesson.outline.parts.length;
-  if (inCourse && !course && (turn.parentTurn || turn.steerOf)) return;   // a side question or steer inside a course does not replace its chapters
-  if (inCourse && course && now.length && Math.min(...now) > 1) { parts = lesson.outline.parts; now = now.filter(n => n <= parts.length); }
-  const prev = lesson.outline, same = prev && prev.parts.length === parts.length && prev.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
-  const done = same ? prev.done : 0;
-  if (course) now = [now.length ? Math.min(...now) : done + 1];   // a course answer teaches one chapter
-  // the parts this answer teaches are only "started" until its lines have played (memory.js settleOutline)
-  // no part named: a new outline starts with part 1; the same outline is not advanced by it
-  const upTo = now.length ? Math.min(parts.length, Math.max(...now)) : same ? 0 : 1;
-  lesson.outline = { parts, done, course: course || undefined, pending: upTo > done ? { key: turn.key, upTo, lines: null } : undefined };
-  saveSoon();
+  const parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean).slice(0, course ? 12 : 8);
+  if (parts.length < 2) return null;
+  if (replay && turn.planNow) return null;   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
+  let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1);
+  const t = lesson.todo, inCourse = !!(t && t.course && todoNext());
+  if (inCourse && !course) return null;   // a course with chapters left keeps them: a deep answer inside it (a side question, a steer, a follow-up) is taught but not planned
+  if (!todoPlans(turn)) return null;   // a side answer or a drill never plans the lesson (todo.js)
+  // the same parts as the plan that made the list (compared with those, not with tasks the teacher reworded or added since)
+  const same = !!(t && t.parts) && t.parts.length === parts.length && t.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
+  const goOn = same || (inCourse && course && now.length > 0 && Math.min(...now) > 1);   // going on with a course keeps its chapters, however this answer words them
+  turn.planParts = true;   // its list comes from here: a {"todo":{"new":…}} line of its own does not replace it (todo.js)
+  if (!goOn && !replay) todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });   // the goal: what the learner asked for
+  const list = lesson.todo;
+  if (!list || (!goOn && list.by !== turn.key)) return null;   // it could not start its own list (a side answer, or its list was replaced): its parts are not this list's
+  if (!goOn && !replay) { list.course = course || undefined; list.parts = parts; }
+  else if (course) list.course = true;   // a course going on with the parts of a deep lesson: it is a course from now on
+  now = now.filter(n => n <= list.items.length);
+  const first = todoNext();
+  if (course) now = [now.length ? Math.min(...now) : first ? first.n : 1];   // a course answer teaches one chapter
+  else if (!now.length) now = goOn ? (first ? [first.n] : []) : list.items.map((_, i) => i + 1);   // a new deep answer teaches every part
+  turn.planNow = now;
+  if (!now.length || replay) return null;
+  const pr = todoPlan(turn, { doing: Math.min(...now) }); turn.todoMarks = null;   // turn.todoMarks: only the marks the teacher wrote itself (planDone, "go on")
+  return pr;
 }
 
+// the parts an answer's plan teaches are done once its lines have played: queued after them (a steer that cuts it drops this)
+// nothing said, nothing done
+function planDone(turn, run) {
+  if (!(turn.planNow && turn.planNow.length && lesson && lesson.todo && turn.saidLines > 0)) return;
+  const pr = todoPlan(turn, { done: turn.planNow }); if (pr) enqueue({ todo: pr, turn, run });
+}
 // Steering: a message sent mid-answer (⌘/Ctrl+Enter, ↪ Steer, hold Q). It is sent at once, in parallel, and the answer
 // it steers goes on meanwhile; once the steer's own answer arrives, it takes over at the end of the sentence being
 // said, and the rest of the steered answer is dropped (chat.js, releaseHeld). Unlike a side question, it never goes back.
@@ -431,6 +448,7 @@ async function sendQ(q, opts, opened) {
       answer += '\n' + r2.content;
     }
     turn.answered = true;   // every line of the answer is in
+    planDone(turn, run);
   } catch (err) {
     // Safari aborts the fetch as the page goes away: not an error, not a Stop (base.js). If the page stays after all, it was a cut
     if (unloading) { await afterUnload(); if (err.name !== 'AbortError' && !myAbort.signal.aborted) err = Object.assign(new Error(''), { code: 'cut_off' }); }
@@ -464,9 +482,9 @@ async function sendQ(q, opts, opened) {
     if (!failed && !myAbort.signal.aborted) showHeld(true);   // still waiting its turn: the final time and tokens stay
     if (turn.counted) activeStreams = Math.max(0, activeStreams - 1);
     streaming = activeStreams > 0; turn.streamDone = true;
-    if (!myAbort.signal.aborted) outlineStreamed(turn, failed);
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (failed) dropOwnTab(turn);   // stopped or failed before drawing: the tab opened for it goes
+    if (failed && !myAbort.signal.aborted && turn.planNow && lesson && lesson.todo && lesson.todo.course) { courseHalted = true; dlog('course: a chapter failed, the next one waits for the learner'); }   // the chip still offers it
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();
     const finalize = (final) => {
@@ -555,8 +573,8 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     if (!b.cmds.some(x => x.cmd && PICTURE.has(x.cmd.cmd) && x.cmd.cmd !== 'highlight')) dlog('thin beat: a line with no new picture', JSON.stringify(b.say.say.slice(0, 60)));
     enqueue(b.say); b.cmds.forEach(enqueue);
   };
-  const put = item => {
-    used++;
+  const put = (item, counts = true) => {
+    if (counts) used++;   // a plan line alone is not an answer (still "nothing usable": asked again)
     if (skip > 0) { skip--; return; }   // a replay: this one was taken in before
     stream.put++;
     if (item.say != null) {
@@ -597,7 +615,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         if (turn && (it.say != null || it.cmd || it.type || it.op)) turn.jsonSeen = true;   // a plan line alone does not count: the model may still answer in prose
         if (it.ok === true && continuation) used++;   // "already complete" (a continuation after a reload): an answer, not an empty one
         if (typeof it.plan === 'string') dlog('plan:', it.plan.slice(0, 200));
-        if (it.plan && typeof it.plan === 'object' && typeof it.plan.depth === 'string') applyPlan(turn, it.plan);
+        if (it.plan && typeof it.plan === 'object' && typeof it.plan.depth === 'string') put({ todo: applyPlan(turn, it.plan, skip > 0) || {}, turn, run }, false);   // always one item, so a replay after a reload counts the same
         if (Array.isArray(it.topics)) { const tp = it.topics.filter(x => x && typeof x === 'object' && typeof x.title === 'string' && x.title.trim()).map(x => ({ title: clip(x.title.trim(), 60), why: clip(str(x.why, 200).trim(), 120) })).slice(0, 5); if (tp.length) turn.topics = tp; }
         if (it.back && typeof it.back === 'object' && str(it.back.say, 300).trim()) turn.back = { say: clip(str(it.back.say, 300).trim(), 200), topic: clip(str(it.back.topic, 120).trim(), 60) };   // said when the lesson goes back (chat.js)
         // progress waits for its place in the lesson; a replay (skip) has applied its plan ops the first time

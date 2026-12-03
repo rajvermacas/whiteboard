@@ -556,9 +556,12 @@ function learningHistory(exclude) {
   for (const s of listSessions()) {
     if (s.id === exclude || !s.messages) continue;
     const d = JSON.parse(fs.readFileSync(path.join(SESS_DIR, s.id + '.json'), 'utf8'));
-    const o = isObj(d.lesson.outline) && Array.isArray(d.lesson.outline.parts) ? d.lesson.outline : null;
+    // the lesson's plan: its to-do list (or, saved before it, its outline), taught parts ticked
+    const td = isObj(d.lesson.todo) && Array.isArray(d.lesson.todo.items) ? d.lesson.todo.items.filter(x => isObj(x) && x.s !== 'dropped').map(x => (x.s === 'done' ? '✓ ' : '· ') + String(x.task)) : null;
+    const ol = isObj(d.lesson.outline) && Array.isArray(d.lesson.outline.parts) ? d.lesson.outline.parts.map((x, i) => (i < (Number(d.lesson.outline.done) || 0) ? '✓ ' : '· ') + String(x)) : null;
+    const o = td && td.length ? td : ol;
     const asked = d.chat.filter(m => m.role === 'user' && typeof m.text === 'string' && m.text.trim()).map(m => m.text.trim().slice(0, 140));
-    out.push({ topic: s.topic, updatedAt: s.updatedAt, outline: o ? { parts: o.parts.map(String).slice(0, 8), done: Number(o.done) || 0 } : null, asked: asked.slice(-8), more: Math.max(0, asked.length - 8) });
+    out.push({ topic: s.topic, updatedAt: s.updatedAt, outline: o ? { parts: o.slice(0, 8) } : null, asked: asked.slice(-8), more: Math.max(0, asked.length - 8) });
     if (out.length >= 8) break;
   }
   return out;
