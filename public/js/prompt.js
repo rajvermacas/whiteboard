@@ -210,13 +210,13 @@ LANGUAGE: answer each question in the language that question is written in, judg
 function boardNow(selIds = []) {
   return `BOARD NOW (session "${lesson.topic}": just a label for this whiteboard; teach whatever the learner asks)
 ${boardSummary()}
-${todoPrompt()}${outlinePrompt()}${signalsPrompt()}${notesPrompt()}${selIds.length ? `\nTHE LEARNER SELECTED: ${selIds.map(id => `${id} (${nameOf(id)})`).join(', ')}. Work on these directly: update them, build next to them, point at them.\n` : ''}
+${todoPrompt()}${outlinePrompt()}${signalsPrompt()}${selIds.length ? `\nTHE LEARNER SELECTED: ${selIds.map(id => `${id} (${nameOf(id)})`).join(', ')}. Work on these directly: update them, build next to them, point at them.\n` : ''}
 END OF BOARD NOW
 
 `;
 }
 // LEARNING HISTORY: what the learner studied in their other recent sessions (server /api/history) plus the questions
-// of this session older than the chat history sent along, so a "what should I learn next?" is answered from all of it.
+// of this session compacted out of the chat history sent along, so a "what should I learn next?" is answered from all of it.
 // Loaded once per session before its first question; an answer is never built without it.
 let learnHist = null;
 async function loadHistory() {
@@ -230,27 +230,28 @@ function historyPrompt() {
   if (!learnHist || learnHist.session !== lesson.session) throw new Error('learning history not loaded for this session');
   const ago = t => { const d = Math.round((Date.now() - Date.parse(t)) / 86400000); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago'; };
   const rows = learnHist.sessions.map(s => `- "${s.topic}" (${ago(s.updatedAt)})${s.outline ? ` · lesson parts: ${s.outline.parts.map((x, i) => (i < s.outline.done ? '✓ ' : '· ') + x).join(', ')}` : ''}\n  asked: ${s.asked.map(q => `“${q}”`).join(' ')}${s.more ? ` (+${s.more} earlier)` : ''}`);
-  const older = chat.filter(m => m.role === 'user' || m.role === 'assistant').slice(0, -HIST_WINDOW).filter(m => m.role === 'user' && m.text).map(m => `“${clip(m.text, 140)}”`);
+  const older = histMsgs().filter(m => m.folded && m.role === 'user' && m.text).map(m => `“${clip(m.text, 140)}”`);   // compacted away (memory.js)
   if (!rows.length && !older.length) return '';
   return `LEARNING HISTORY (only for recommending what to learn next; otherwise ignore it)\n${rows.length ? `Other recent sessions, newest first:\n${rows.join('\n')}\n` : ''}${older.length ? `Earlier in this session the learner also asked: ${older.slice(-12).join(' ')}\n` : ''}END OF LEARNING HISTORY\n\n`;
 }
 const imagePart = url => ({ type: 'image_url', image_url: { url } });
+// chat messages as sent: a message is always written the same way, so the history before the latest question stays
+// the same from request to request and the provider's prompt cache keeps it (pictures stay with the message they
+// came with, while this visit still has them in full)
+function buildHist(hist) {
+  return hist.map(m => {
+    if (m.role === 'user') {
+      const t = (m.about && m.about.length ? `[About the selected drawings: ${m.about.join(', ')}] ` : '') + (m.sketch ? `[With my sketch: ${m.sketch.join(', ')}] ` : '') + (m.images && m.images.length ? `[With ${m.images.length > 1 ? m.images.length + ' images' : 'an image'} I attached] ` : '') + m.text;
+      const full = (m.images || []).map(th => fullImages.get(th)).filter(Boolean);
+      return { role: 'user', content: full.length ? [{ type: 'text', text: t }, ...full.map(imagePart)] : t };
+    }
+    return { role: 'assistant', content: (m.text || '(drew only)') + (m.interrupted ? '\n(The learner interrupted me here with their next message.)' : '') + (m.drew && m.drew.length ? `\n(On the board I drew or changed: ${m.drew.join(', ')})` : '') };
+  });
+}
 // returns: an answer after which the lesson goes back to what it was explaining (a side question, a double-click, a
 // question asked while paused): it ends with the line said on the way back, in the model's own words
 function buildMessages(question, selIds, inkIds = [], image = null, steer = false, aside = false, pics = [], returns = false) {
-  const msgs = [{ role: 'system', content: systemPrompt() }];
-  const hist = histMsgs().slice(-HIST_WINDOW);   // older ones are in the lesson notes (memory.js)
-  // the images of the latest earlier message that had some go along again (while this visit still has them in full),
-  // so a follow-up about them still lets the model see them
-  const lastPics = pics.length ? null : [...hist].reverse().find(m => m.role === 'user' && m.images && m.images.some(t => fullImages.has(t)));
-  for (const m of hist) {
-    if (m.role === 'user') {
-      const t = (m.about && m.about.length ? `[About the selected drawings: ${m.about.join(', ')}] ` : '') + (m.sketch ? `[With my sketch: ${m.sketch.join(', ')}] ` : '') + (m.images && m.images.length ? `[With ${m.images.length > 1 ? m.images.length + ' images' : 'an image'} I attached] ` : '') + m.text;
-      const full = m === lastPics ? m.images.map(th => fullImages.get(th)).filter(Boolean) : [];
-      msgs.push({ role: 'user', content: full.length ? [{ type: 'text', text: t }, ...full.map(imagePart)] : t });
-    }
-    else msgs.push({ role: 'assistant', content: (m.text || '(drew only)') + (m.interrupted ? '\n(The learner interrupted me here with their next message.)' : '') + (m.drew && m.drew.length ? `\n(On the board I drew or changed: ${m.drew.join(', ')})` : '') });
-  }
+  const msgs = [{ role: 'system', content: systemPrompt() }, ...histOut(buildHist(liveMsgs()))];   // the whole conversation, after the summary of its compacted part (memory.js)
   const text = historyPrompt() + boardNow(selIds) + (aside ? '[I asked this on the side while you were teaching. Answer just this question, building in free space next to what it is about; your earlier explanation continues by itself afterwards, so do not continue or repeat it here. Start with one short spoken line that says in your own words what I am asking (e.g. "You want to know why …"), never quoting my words.] ' : '') + (returns ? '[After this answer the lesson goes back to what you were explaining before I asked. Just before the "next" line, write one line {"back":{"topic":"<2-6 words: what you were explaining before, in your own words>","say":"<one short spoken line that takes us back to it, e.g. Now, back to how the cache picks what to evict.>"}}. Never quote my question in it.] ' : '') + (steer ? '[I sent this while you were still answering. You keep talking until this reply is ready, then stop at the end of a sentence and this reply takes over, so start it with a short bridge ("Okay, …"), not by finishing your last sentence. Take my message into account now: answer or adjust as it asks, then carry on with whatever part of your previous answer still matters, without repeating what is already on the board.] ' : '') + (selIds.length ? `[I selected on the board: ${selIds.join(', ')}] ` : '') + (inkIds.length ? `[I drew a sketch on the board (${inkIds.join(', ')}). ${image ? 'A picture of it, with the drawings around it, is attached: work out what it shows from the picture.' : 'Its strokes are listed in the board summary.'}] ` : '') + (pics.length ? `[I attached ${pics.length > 1 ? pics.length + ' images' : 'an image'} (after my sketch picture, if any). Read ${pics.length > 1 ? 'them' : 'it'} yourself (text, diagrams, equations, code, photos) and teach from ${pics.length > 1 ? 'them' : 'it'}: redraw what matters on the board in your own clean drawings and explain it. Never ask me to describe ${pics.length > 1 ? 'them' : 'it'}.] ` : '') + question;
   const parts = [...(image ? [image] : []), ...pics].map(imagePart);
   msgs.push({ role: 'user', content: parts.length ? [{ type: 'text', text }, ...parts] : text });

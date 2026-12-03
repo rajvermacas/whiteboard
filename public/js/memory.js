@@ -1,9 +1,8 @@
 // What Boardy keeps knowing about the lesson beyond the last few messages, given to the teacher with every question:
 //  - the outline: which parts were really taught (their lines played), not only planned
 //  - what the learner found hard, from what they did (looked back, slowed down, asked again, said it was unclear)
-//  - notes on the earlier lesson: what was explained, terms and examples used, kept by a short model call as messages
-//    fall out of the conversation the teacher is sent (the last HIST_WINDOW messages)
-const HIST_WINDOW = 8;
+//  - the conversation itself, in full, until it grows near the model's limit; then the older part is compacted into one
+//    structured summary (the way Claude Code compacts a long session), and the conversation goes on after it
 
 // ---------------------------------------------------------------- outline
 // A deep answer's plan says which parts it teaches (applyPlan): they are "being taught" until every line that answer
@@ -72,31 +71,84 @@ function signalsPrompt() {
   return `\nWHAT THE LEARNER FOUND HARD (from what they did in this lesson, newest first). Where it touches what you explain now, go slower there: start from the idea they are missing, with a worked example; do not just repeat the same words:\n${rows.map(f => f()).join('\n')}\n`;
 }
 
-// ---------------------------------------------------------------- notes on the earlier lesson
-// lesson.notes = { text, upTo }: upTo messages (of the lesson's user/assistant messages) are summarised in text. Updated
-// when an answer's stream ends, for the messages the next question will no longer send in full
-let notesBusy = null;
+// ---------------------------------------------------------------- compaction
+// The teacher is sent the whole conversation, so the provider's prompt cache keeps it (it only grows at its end). Once
+// the next request would pass COMPACT_AT of the lesson's budget, the older messages are folded, in the background, into
+// one structured summary (lesson.compact.summary; each folded message gets m.folded). The summary then starts the
+// history, the recent messages and every answer still playing (or set aside to go on) stay word for word, and the
+// to-do list, outline and board always go with each question anyway. Until the summary is back the full history is
+// still sent: the budget is at most half of the model's context, so the rest is room to spare.
+const COMPACT_BUDGET = 80000, COMPACT_AT = 0.85, COMPACT_KEEP = 0.25;   // tokens; start at 85% of it; keep word for word about 25% of what it leaves for the conversation
+const IMAGE_TOKENS = 1600;   // about what one attached picture costs
+let compactBusy = null;
 const histMsgs = () => chat.filter(m => m.role === 'user' || m.role === 'assistant');
-function updateNotes() {
-  if (!lesson || notesBusy) return;
-  const L = lesson, all = histMsgs(), upTo = Math.max(0, all.length + 1 - HIST_WINDOW);   // +1: the next question
-  const n = L.notes || { text: '', upTo: 0 };
-  if (upTo <= n.upTo) return;
-  const fresh = all.slice(n.upTo, upTo).map(m => m.role === 'user' ? `LEARNER: ${clip(m.text, 400)}` : `TEACHER: ${clip(m.text || '(drew only)', 1800)}`).join('\n\n');
-  const model = settings.model || (models[0] && models[0].id);
-  notesBusy = quickText(model, L.session + '-notes', [
-    { role: 'system', content: 'You keep the notes a teacher reads to remember an ongoing whiteboard lesson. Merge the new part of the lesson into the notes. Plain text, at most 1200 characters, three short sections: COVERED (what was explained, in order, one line each), TERMS AND EXAMPLES (the terms defined, the numbers, examples and analogies used, so they are reused, not contradicted), THE LEARNER (what they asked about, what they found hard or got wrong). Facts from the lesson only. Reply with the notes only.' },
-    { role: 'user', content: `THE NOTES SO FAR:\n${n.text || '(none yet)'}\n\nTHE NEW PART OF THE LESSON:\n${fresh}` }])
-    .then(out => {
-      const text = String(out || '').trim();
-      if (!text) throw new Error('the model wrote no notes');
-      if (lesson !== L) return;
-      L.notes = { text: text.slice(0, 1600), upTo }; saveSoon(); dlog('notes: updated, now covering', upTo, 'messages');
+const liveMsgs = () => chat.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.folded);
+function compactBudget() {
+  const id = settings.model || (models[0] && models[0].id), m = models.find(x => x.id === id);   // the model sendQ uses
+  if (!m || !m.context) { dlog('compaction: context size of', id, 'not reported; budget', COMPACT_BUDGET); return COMPACT_BUDGET; }
+  return Math.min(COMPACT_BUDGET, Math.floor(m.context / 2));
+}
+// tokens of a request, roughly: about 3.5 characters a token in Latin script, a token a character in others (Devanagari,
+// Chinese, …), so a lesson in Hindi is not undercounted (the provider's real count is logged with each answer)
+const textTokens = t => { const s = String(t), wide = (s.match(/[^\u0000-\u024f\u2000-\u206f]/g) || []).length; return (s.length - wide) / 3.5 + wide; };
+const tokensOf = msgs => Math.round(msgs.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.reduce((k, p) => k + (p.type === 'text' ? textTokens(p.text) : IMAGE_TOKENS), 0) : textTokens(m.content)), 0));
+const histTokens = () => tokensOf([{ role: 'system', content: systemPrompt() }, ...histOut(buildHist(liveMsgs()))]);
+// the history as sent: the summary first (with the first kept message, so roles still alternate), then the rest word for word
+function histOut(msgs) {
+  const c = lesson && lesson.compact;
+  if (!c || !c.summary) return msgs;
+  const head = `[SUMMARY OF THE LESSON SO FAR: the earlier part of our conversation, compacted. It is what you taught and what I asked before the messages below; build on it, reuse its terms and examples, do not teach again what it covers unless I ask.]\n${c.summary}\n[END OF SUMMARY]\n\n`;
+  if (msgs[0] && msgs[0].role === 'user') {
+    const m = msgs[0];
+    return [{ role: 'user', content: Array.isArray(m.content) ? [{ type: 'text', text: head + m.content[0].text }, ...m.content.slice(1)] : head + m.content }, ...msgs.slice(1)];
+  }
+  return [{ role: 'user', content: head.trim() }, ...msgs];
+}
+// messages of an answer not done yet (playing, streaming, set aside to go on, waiting to take over): never folded
+function threadMsgs() {
+  const ts = new Set([liveTurn, ...forks.map(f => f.turn), parked && parked.turn, ...queue.map(it => it.turn)].filter(Boolean));
+  const out = new Set(); for (const t of ts) { if (t.msg) out.add(t.msg); if (t.userMsg) out.add(t.userMsg); }
+  return out;
+}
+// called when an answer has streamed and before a question is sent: starts compaction if the next request is near the budget
+function compactSoon(msgs) {
+  if (!lesson || compactBusy) return;
+  const budget = compactBudget(), size = msgs ? tokensOf(msgs) : histTokens() + 3000;   // after an answer: the next question and board, about
+  if (size < budget * COMPACT_AT) return;
+  const live = liveMsgs(), keepFrom = threadMsgs();
+  const room = budget - (size - tokensOf(histOut(buildHist(live))));   // what the conversation may take: the rest is the system prompt, the board and the question
+  if (room < budget * 0.2) { dlog('compaction: skipped, the system prompt, board and question alone take most of the budget (', budget, 'tokens)'); return; }   // summarising could never get under it
+  // the cut: keep about COMPACT_KEEP of the room the conversation has from the end, and at least the latest question with its answer
+  let cut = live.length, kept = 0, asks = 0;
+  while (cut > 0 && (kept < room * COMPACT_KEEP || asks < 1)) { cut--; kept += tokensOf(buildHist([live[cut]])); if (live[cut].role === 'user') asks++; }
+  const firstLive = live.findIndex(m => keepFrom.has(m)); if (firstLive >= 0 && firstLive < cut) cut = firstLive;
+  while (cut > 0 && live[cut] && live[cut].role !== 'user') cut--;   // cut before a question, not between a question and its answer
+  const fold = live.slice(0, cut);
+  if (!fold.length) { dlog('compaction: needed (about', size, 'tokens of', budget, ') but every message is recent or still playing'); return; }
+  const L = lesson, prev = (L.compact && L.compact.summary) || '', folded0 = (L.compact && L.compact.folded) || 0;
+  const text = fold.map(m => m.role === 'user' ? `LEARNER: ${m.text}` : `TEACHER: ${m.text || '(drew only)'}${m.drew && m.drew.length ? `\n(drew or changed: ${m.drew.join(', ')})` : ''}`).join('\n\n');
+  const t0 = Date.now(), model = settings.model;
+  dlog('compaction: about', size, 'tokens of a', budget, 'budget: folding', fold.length, 'messages, keeping', live.length - fold.length);
+  const call = () => quickText(model, L.session + '-compact', [
+    { role: 'system', content: COMPACT_SYSTEM },
+    { role: 'user', content: `${prev ? `THE SUMMARY SO FAR (of the part before this one; carry everything in it forward):\n${prev}\n\n` : ''}THE PART OF THE LESSON TO ADD:\n${text}` }], AbortSignal.timeout(300000));   // a hung call never blocks compaction for good
+  compactBusy = call().then(out => String(out || '').trim() || call().then(o => String(o || '').trim()))   // tried once more if it came back empty
+    .then(summary => {
+      if (!summary) throw new Error('the model wrote no summary');
+      if (!lesson || lesson.session !== L.session || !fold.every(m => chat.includes(m))) { dlog('compaction: dropped, the chat changed while it ran (cleared or another lesson)'); return; }
+      lesson.compact = { summary: summary.slice(0, 16000), folded: folded0 + fold.length, at: Date.now() };
+      for (const m of fold) m.folded = true;
+      saveSoon(); dlog('compaction: done in', Math.round((Date.now() - t0) / 1000) + 's,', summary.length, 'chars of summary; history now about', histTokens(), 'tokens');
     })
-    .catch(e => dlog('notes: update failed (tried again after the next answer):', String(e && e.message || e)))
-    .finally(() => { notesBusy = null; });
+    .catch(e => dlog('compaction failed (tried again after the next answer):', String(e && e.message || e)))
+    .finally(() => { compactBusy = null; });
 }
-function notesPrompt() {
-  const n = lesson && lesson.notes;
-  return n && n.text ? `\nEARLIER IN THIS LESSON (your notes on what came before the conversation below; build on them, reuse their terms and examples, do not re-teach what is covered unless asked):\n${n.text}\n` : '';
-}
+const COMPACT_SYSTEM = `You compact the earlier part of an ongoing whiteboard lesson into the summary its teacher reads instead of those messages. The teacher keeps the latest messages, the lesson's to-do list and the board itself, so the summary carries what came before. Write plain text under these headings, in this order:
+1. WHAT THE LEARNER WANTS: their goal for the lesson and any steer that changed how it is taught (slower, an analogy, skip a part), still in force.
+2. TAUGHT SO FAR: each idea explained, in order, one or two lines each, with how far it got (finished, or cut off where).
+3. TERMS, NUMBERS AND EXAMPLES: every term defined, the numbers, worked examples and analogies used and what was drawn for them, exactly, so later answers reuse them and never contradict them.
+4. THE LEARNER: what they asked about, found hard, got wrong or already knew; how they like to be taught; the language they write in.
+5. THE LEARNER'S OWN WORDS: their questions and steers, quoted word for word, oldest first (shorten only very long ones).
+6. OPEN: questions not answered yet, things promised for later.
+7. WHERE THE LESSON IS: what was being taught at the end of this part and what was coming next.
+Facts from the lesson only, no advice. Keep everything that matters to teach on without repeating or contradicting; drop small talk. At most about 1500 words. Reply with the summary only.`;

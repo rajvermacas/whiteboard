@@ -284,6 +284,7 @@ async function sendQ(q, opts, opened) {
   const asked = (opts.moment || '') + (before.length ? `[Before this, while you were answering, I also sent ${before.join(' and ')}; take ${before.length > 1 ? 'those' : 'that'} into account too.] ` : '') + goal + q;
   const returns = !!(opts.parallel && !opts.steerOf);   // asked beside a live answer, which goes on afterwards (a steer replaces it; a park has none)
   const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics, returns));
+  compactSoon(messages);   // near the model's limit: the older part is summarised in the background (memory.js); this one goes in full
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
   const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined };
   const held = !!opts.parallel;
@@ -463,7 +464,7 @@ async function sendQ(q, opts, opened) {
     if (!failed && !myAbort.signal.aborted) showHeld(true);   // still waiting its turn: the final time and tokens stay
     if (turn.counted) activeStreams = Math.max(0, activeStreams - 1);
     streaming = activeStreams > 0; turn.streamDone = true;
-    if (!myAbort.signal.aborted) { outlineStreamed(turn, failed); updateNotes(); }
+    if (!myAbort.signal.aborted) outlineStreamed(turn, failed);
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (failed) dropOwnTab(turn);   // stopped or failed before drawing: the tab opened for it goes
     if (abortCtl === myAbort) abortCtl = null;
@@ -478,6 +479,7 @@ async function sendQ(q, opts, opened) {
       const meta = turn.el.querySelector('.meta'); if (meta) meta.textContent = am.meta;
       if (final && turn.thinking && !failed) { body.classList.remove('thinking'); body.textContent = am.drew.length ? '(drew on the board)' : '(no answer)'; turn.thinking = false; }
       renderChips(); saveSoon();
+      if (final) compactSoon();   // the answer is in the chat in full now: near the limit, the older part is summarised in the background
     };
     const tEnd = Date.now();
     // an answer set aside (paused + a question) is finalized only once it is continued or dropped
@@ -704,6 +706,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   if (!content.trim()) {
     throw Object.assign(new Error(''), { code: reasoned && finish === 'length' ? 'thinking_budget' : !finish && !ended ? 'cut_off' : 'empty' });
   }
+  if (usage && usage.prompt_tokens != null) { const c = usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens; dlog('tokens:', usage.prompt_tokens, 'in', c != null ? `(${c} cached, ${Math.round(100 * c / Math.max(1, usage.prompt_tokens))}%)` : '(cache not reported)', '·', usage.completion_tokens, 'out', turn ? lab(turn) : ''); }
   // tokens/second over this reply's streaming time (a turn can stream several replies: the drawing follow-up)
   if (turn && firstT) {
     const exact = !!(usage && usage.completion_tokens != null);

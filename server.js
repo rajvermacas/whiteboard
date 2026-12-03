@@ -146,6 +146,7 @@ async function openRouterModels() {
       efforts: !m.id || params.includes('reasoning') ? ['minimal', 'low', 'medium', 'high'] : [],
       defaultEffort: null,
       output: (m.top_provider && m.top_provider.max_completion_tokens) || 32000,
+      context: m.context_length || null,
       api: 'chat', free: /:free$/.test(slug),
       vision: !!(m.architecture && Array.isArray(m.architecture.input_modalities) && m.architecture.input_modalities.includes('image')),
       featured: true,
@@ -167,6 +168,7 @@ async function openGatewayModels() {
       efforts: !m.id || m.reasoning ? ['low', 'medium', 'high'] : [],
       defaultEffort: null,
       output: m.max_output_tokens || 32000,
+      context: m.context_window || null,
       api: 'chat', free: false,
       vision: !!(m.modalities && Array.isArray(m.modalities.input) && m.modalities.input.includes('image')),
       featured: true,
@@ -190,6 +192,7 @@ async function openCodeModels() {
         efforts: Array.isArray(r.effort) ? (m.family === 'deepseek-flash' && !r.effort.includes('none') ? ['none', ...r.effort] : r.effort) : [],
         defaultEffort: r.default && r.default.type === 'effort' ? r.default.value : null,
         output: (m.limit && m.limit.output) || 32000,
+        context: (m.limit && m.limit.context) || null,   // the lesson compacts its history well before this (memory.js)
         api: m.recommended_api || '',
         free: /free/i.test(m.id) || /free/i.test(m.name || ''),
         vision: !!(m.modalities && Array.isArray(m.modalities.input) && m.modalities.input.some(x => /image/.test(x))),
@@ -224,7 +227,7 @@ async function handleChat(req, res) {
   const prefix = viaOG ? OG_PREFIX : viaOR ? OR_PREFIX : '';
   if (!(viaOG ? OG_KEY : viaOR ? OR_KEY : API_KEY)) return sendJSON(res, 500, { error: { code: 'no_api_key', message: `${keyNameFor(model)} is not set on the server (.env).` } });
 
-  const messages = Array.isArray(body.messages) ? body.messages.slice(-40) : [];
+  const messages = Array.isArray(body.messages) ? body.messages : [];   // the whole conversation: the browser compacts it before it gets too long
   if (!messages.length) return sendJSON(res, 400, { error: { code: 'invalid_request', message: 'No messages' } });
   const payload = {
     model: prefix ? model.slice(prefix.length) : model,
@@ -233,8 +236,8 @@ async function handleChat(req, res) {
     // Reasoning models can spend thousands of tokens thinking before they write; leave room for both.
     max_tokens: await maxTokensFor(model),
     temperature: 0.6,
-    // OpenRouter and OpenGateway then send a final usage chunk with the exact token count (for tokens/second)
-    ...(viaOR || viaOG ? { stream_options: { include_usage: true } } : {}),
+    // a final usage chunk with the exact token counts: tokens/second, and the prompt and cached tokens of each answer
+    stream_options: { include_usage: true },
   };
   // the lesson stream asks for its schema; only models known to enforce it get it (X-Structured tells the browser)
   const structured = !!(body.schema && typeof body.schema === 'object' && STRUCTURED.has(model) && JSON.stringify(body.schema).length < 20000);

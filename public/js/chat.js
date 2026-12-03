@@ -730,7 +730,7 @@ function ask(q, mode = 'fork', extra = {}) {
   if (r.how === 'park') return send(q, { ...extra, side: true });
   return send(q, extra);
 }
-$('#clearChatBtn').onclick = () => { if (!chat.length) return; stopAll(true, 'clear chat'); chat = []; renderChat(); resetTree(); saveSoon(); };
+$('#clearChatBtn').onclick = () => { if (!chat.length) return; stopAll(true, 'clear chat'); chat = []; if (lesson) delete lesson.compact; renderChat(); resetTree(); saveSoon(); };
 $('#selAsk').onclick = () => input.focus();
 $('#selErase').onclick = () => { if (!scrub) learnerErase([...selection]); };
 function learnerErase(ids) { ids = ids.filter(id => objs.has(id) && !objs.get(id).erasing); if (!ids.length) return; recordEdit({ cmd: 'erase', ids: ids.slice() }); eraseIds(ids, { gen }, true, () => performance.now()); }
