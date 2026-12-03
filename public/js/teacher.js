@@ -190,6 +190,14 @@ function planDone(turn, run) {
   if (!(turn.planNow && turn.planNow.length && lesson && lesson.todo && turn.saidLines > 0)) return;
   const pr = todoPlan(turn, { done: turn.planNow }); if (pr) enqueue({ todo: pr, turn, run });
 }
+const fmtTok = n => n > 999 ? (n / 1000).toFixed(n > 9999 ? 0 : 1) + 'k' : String(n);
+// an answer's tokens for the line under it: what went in (and how much of it the provider's cache served), what came out
+function tokMeta(st) {
+  const bits = [];
+  if (st && st.in) bits.push(`${fmtTok(st.in)} in${st.cached != null && !st.noCache ? ` (${Math.round(100 * st.cached / st.in)}% cached)` : ''}`);
+  if (st && st.tok) bits.push(`${st.est ? '≈' : ''}${fmtTok(st.tok)} out`);
+  return bits.length ? ' · ' + bits.join(' · ') : '';
+}
 // Steering: a message sent mid-answer (⌘/Ctrl+Enter, ↪ Steer, hold Q). It is sent at once, in parallel, and the answer
 // it steers goes on meanwhile; once the steer's own answer arrives, it takes over at the end of the sentence being
 // said, and the rest of the steered answer is dropped (chat.js, releaseHeld). Unlike a side question, it never goes back.
@@ -365,7 +373,6 @@ async function sendQ(q, opts, opened) {
   const tag = `${modelName(model)}${effort && effort !== 'auto' ? ' · ' + effort : ''}`;
   // a question asked in the background: its note under the question shows the time so far and the tokens received,
   // like the answer's own line does in the main chat (about 4 characters a token until the provider's count is in)
-  const fmtTok = n => n > 999 ? (n / 1000).toFixed(n > 9999 ? 0 : 1) + 'k' : String(n);
   const showHeld = (done = false) => {
     const hu = turn.heldUser; if (!turn.held || !hu || !hu.note || !hu.wait.isConnected) return;
     const st = turn.stats, tok = done && st && st.tok ? st.tok : Math.round((reasoningChars + contentChars) / 4);
@@ -493,7 +500,7 @@ async function sendQ(q, opts, opened) {
       if (turn.topics) { am.topics = turn.topics; renderTopics(turn.el, am); }
       if (turn.depth) am.depth = turn.depth;
       const st = turn.stats, speed = st && st.ms > 0 && st.tok > 0 ? `${st.est ? '≈' : ''}${Math.round(st.tok / (st.ms / 1000))} tok/s` : '';
-      am.meta = `${modelApplied || model || 'model'}${effort ? ' · ' + effort : ''} · ${Math.round((Date.now() - t0) / 1000)}s${speed ? ' · ' + speed : ''}`;
+      am.meta = `${modelApplied || model || 'model'}${effort ? ' · ' + effort : ''} · ${Math.round((Date.now() - t0) / 1000)}s${speed ? ' · ' + speed : ''}${tokMeta(st)}`;
       const meta = turn.el.querySelector('.meta'); if (meta) meta.textContent = am.meta;
       if (final && turn.thinking && !failed) { body.classList.remove('thinking'); body.textContent = am.drew.length ? '(drew on the board)' : '(no answer)'; turn.thinking = false; }
       renderChips(); saveSoon();
@@ -725,6 +732,12 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     throw Object.assign(new Error(''), { code: reasoned && finish === 'length' ? 'thinking_budget' : !finish && !ended ? 'cut_off' : 'empty' });
   }
   if (usage && usage.prompt_tokens != null) { const c = usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens; dlog('tokens:', usage.prompt_tokens, 'in', c != null ? `(${c} cached, ${Math.round(100 * c / Math.max(1, usage.prompt_tokens))}%)` : '(cache not reported)', '·', usage.completion_tokens, 'out', turn ? lab(turn) : ''); }
+  // the prompt and cached tokens of every request the answer made (its "go on" and drawing follow-ups too), for its line
+  if (turn && usage && usage.prompt_tokens != null) {
+    const st = turn.stats || (turn.stats = { tok: 0, ms: 0, est: false }), c = usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens;
+    st.in = (st.in || 0) + usage.prompt_tokens;
+    if (c != null) st.cached = (st.cached || 0) + c; else st.noCache = true;
+  }
   // tokens/second over this reply's streaming time (a turn can stream several replies: the drawing follow-up)
   if (turn && firstT) {
     const exact = !!(usage && usage.completion_tokens != null);
