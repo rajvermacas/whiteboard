@@ -2,7 +2,9 @@
  * tasks that reach it). The teacher writes and updates it with {"todo":{…}} lines in its answers; it is sent with every
  * question (steers, side questions and "go on" follow-ups too), is never summarised away, and shows in the chat.
  *
- *   lesson.todo = { goal, items: [{ task, s: 'todo' | 'doing' | 'done' | 'dropped' }] }   (numbered from 1, never renumbered)
+ *   lesson.todo = { goal, items: [{ task, s: 'todo' | 'doing' | 'done' | 'dropped', autoStalled? }] }   (numbered from 1, never renumbered)
+ *   autoStalled: the plan asked for the task by itself once and nothing moved forward: it is not asked for again that
+ *   way (memory.js planGoesOn), only by the Continue chip.
  *
  * Planning ops (new, goal, add, edit, drop) apply as soon as they stream in; progress ops (doing, done) are queued with
  * the lines around them and apply when the lesson actually gets there (runQueue), so a task is done only once its
@@ -65,7 +67,7 @@ function todoProgress(p) {
   if (p.doing != null) {
     const i = todoNum(p.doing, t.items);
     // reopen: planDone overrules the teacher's own "done" for a part its answer was still short of (a course chapter),
-    // so the course does not go on to the next chapter by itself; the Continue chip offers this one instead
+    // so the next task is not mistaken for the one still being taught; the plan asks for this one again (memory.js)
     if (i >= 0 && t.items[i].s !== 'dropped' && (p.reopen || t.items[i].s !== 'done')) { for (const x of t.items) if (x.s === 'doing') x.s = 'todo'; t.items[i].s = 'doing'; }
   }
   if (!(p.done && p.done.length) && p.doing == null) return;

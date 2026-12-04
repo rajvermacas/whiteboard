@@ -149,7 +149,7 @@ function renderChips() {
     if (last && last.topics) { last.topics.forEach((t, i) => add('📚 ' + t.title, null, i === 0, () => startTopic(t))); return; }
     // the lesson's to-do list (a course's chapters) still has tasks to teach (not while the next answer is on its way)
     const nt = !sendsPending && !streamingLive() && !queueRunning && !parked && !isPaused() && !pendingHeld.size && todoNext();
-    if (nt) add(lesson.todo.course ? `Continue: chapter ${nt.n}. ${nt.task}` : `Continue: ${nt.task}`, lesson.todo.course ? courseNextQ(nt) : `Continue the lesson: teach task ${nt.n} of the plan, ${nt.task}.`, true);
+    if (nt) add(lesson.todo.course ? `Continue: chapter ${nt.n}. ${nt.task}` : `Continue: ${nt.task}`, planNextQ(nt), true);
     if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !nt));
     else if (last && last.text && !streamingLive()) dynamic('after', []);
   }
@@ -267,7 +267,7 @@ function updateSendBtn() {
   tip(sendBtn, teaching || (p && !scrub) ? 'Send as a side question (↵)' : 'Send (↵)');
   if (!(inkSinceAsk.size && !penMode)) input.placeholder = askPlaceholder();
 }
-$('#stopBtn').onclick = () => { dlog('user: ■ stop'); courseHalted = true; stopAll(true, 'stop button'); };
+$('#stopBtn').onclick = () => { dlog('user: ■ stop'); planHalted = true; stopAll(true, 'stop button'); };
 // icon buttons: the label shows on hover (and is what screen readers read)
 function tip(el, text) { if (el.dataset.tip !== text) { el.dataset.tip = text; el.setAttribute('aria-label', text); el.removeAttribute('title'); } }
 tip($('#stopBtn'), 'Stop');
@@ -283,7 +283,10 @@ let appPaused = false;   // the app paused it (a reload restore, or back from a 
 function setPaused(on) {
   if (!on) appPaused = false;
   if (on && pausedAt == null) { pausedAt = performance.now(); Voice.pause(); dlog('paused'); }
-  else if (!on && pausedAt != null) { pausedTotal += performance.now() - pausedAt; pausedAt = null; Voice.resume(); pauseWaiters.splice(0).forEach(f => f()); dlog('resumed'); }
+  else if (!on && pausedAt != null) {
+    pausedTotal += performance.now() - pausedAt; pausedAt = null; Voice.resume(); pauseWaiters.splice(0).forEach(f => f()); dlog('resumed');
+    setTimeout(planGoesOn, 1500);   // paused when an answer ended: the plan goes on once ▶ is pressed (it checks it is idle)
+  }
   document.body.classList.toggle('paused', isPaused());
   updateSendBtn();
 }
@@ -740,7 +743,8 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
-  courseHalted = false;   // asking anything (or the course going on by itself) lifts a ■ stop
+  planHalted = false;   // asking anything (or the plan going on by itself) lifts a ■ stop
+  if (lesson) lesson.planAuto = null;   // the learner stepped in: the plan's own question (if any) was answered over
   // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
   // left waiting for it (a waiting answer holds off while the pen is on)
   if (penMode) { dlog('user: asks with the pen on → pen down'); setPen(false); }

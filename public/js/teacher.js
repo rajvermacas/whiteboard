@@ -132,7 +132,8 @@ async function runQueue() {
   if (!queue.length) break;
   }
   queueRunning = false; currentItem = null; updateSendBtn(); renderResumeBar();
-  const g = gen; setTimeout(() => { if (gen === g) nextChapter(); }, 1500);   // ■ stop (gen++) in between: no next chapter
+  // every plan goes on by itself once its answer has played to the end (a course's chapter too)
+  const g = gen; setTimeout(() => { if (gen === g) planGoesOn(); }, 1500);   // ■ stop (gen++) in between: no continuation
 }
 
 // ======================================================================
@@ -156,7 +157,7 @@ const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 const SHORT_SAYS = 3;
 const shapeOf = turn => turn.depth || ((((turn.light && !turn.steersMain) || turn.pics) && (turn.saidLines || 0) <= SHORT_SAYS) ? 'quick' : 'explain');   // turn.saidLines: counted as lines stream in (turn.text is only typed later)
 // A deep or course answer's plan names its parts: they ARE the lesson's to-do list (todo.js), made here, so the panel,
-// the Continue chip and the course going on by itself all follow one plan. Returns the progress op for the part it
+// the Continue chip and the plan going on by itself all follow one plan. Returns the progress op for the part it
 // starts with (queued in stream order); the parts it teaches are marked done once all its lines have played (send).
 function applyPlan(turn, plan, replay) {
   const depth = ['quick', 'explain', 'deep', 'course', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
@@ -198,7 +199,7 @@ function planDone(turn, run) {
   // the lines this answer was expected to say (the same "go on" threshold sendQ uses): one that reached it, at once or
   // after the go-on, taught its whole plan and finishes every part as before. Only one still short after the go-on
   // finishes just the parts it marked done itself and the one it was on; a single part (a course chapter) it was still
-  // on stays "doing" and the Continue chip offers it (nextChapter does not start a chapter again by itself)
+  // on stays "doing", and the plan's next question asks for that task again by itself (memory.js planGoesOn)
   const want = wantSays(turn);
   const short = (turn.saidByAnswer != null ? turn.saidByAnswer : (turn.saidLines || 0)) < Math.ceil(want * 0.75);
   const m = turn.todoMarks || { done: [], doing: null };
@@ -541,7 +542,7 @@ async function sendQ(q, opts, opened) {
     streaming = activeStreams > 0; turn.streamDone = true;
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (failed) dropOwnTab(turn);   // stopped or failed before drawing: the tab opened for it goes
-    if (failed && !myAbort.signal.aborted && turn.planNow && lesson && lesson.todo && lesson.todo.course) { courseHalted = true; dlog('course: a chapter failed, the next one waits for the learner'); }   // the chip still offers it
+    if (failed && !myAbort.signal.aborted && turn.planNow && lesson && lesson.todo) { planHalted = true; dlog('plan: an answer of it failed, the next task waits for the learner'); }   // the chip still offers it
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();
     const finalize = (final) => {
@@ -868,6 +869,11 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   }
   if (usage && usage.prompt_tokens != null) { const c = usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens; dlog('tokens:', usage.prompt_tokens, 'in', c != null ? `(${c} cached, ${Math.round(100 * c / Math.max(1, usage.prompt_tokens))}%)` : '(cache not reported)', '·', usage.completion_tokens, 'out', turn ? lab(turn) : ''); }
   // the prompt and cached tokens of every request the answer made (its "go on" and drawing follow-ups too), for its line
+  // the lesson's last request, for the cache share in the context meter (memory.js renderCtx); saved with the lesson
+  if (usage && usage.prompt_tokens != null && lesson) {
+    const c = usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens;
+    lesson.cache = c != null ? { in: usage.prompt_tokens, cached: c } : null; renderCtx(); saveSoon();
+  }
   if (turn && usage && usage.prompt_tokens != null) {
     const st = turn.stats || (turn.stats = { tok: 0, ms: 0, est: false }), c = usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens;
     st.in = (st.in || 0) + usage.prompt_tokens;

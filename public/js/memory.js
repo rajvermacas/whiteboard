@@ -3,21 +3,44 @@
 //  - the conversation itself, in full, until it grows near the model's limit; then the older part is compacted into one
 //    structured summary (the way Claude Code compacts a long session), and the conversation goes on after it
 
-// ---------------------------------------------------------------- a course goes on by itself
-// Its chapters are the lesson's to-do list (applyPlan). Once a chapter has played to its end, the next unfinished one is
-// asked for, unless the learner is doing something else (a question waiting or set aside, paused, looking back,
-// dictating, drawing, another answer running). ■ stop stops it (courseHalted); the Continue chip still works any time
-let courseHalted = false;   // ■ stop pressed: no chapter starts by itself until the learner asks something (chat.js ask)
-const courseNextQ = nx => `Continue the course with chapter ${nx.n}: ${nx.task}.`;
-function nextChapter() {
-  const t = lesson && lesson.todo, nx = todoNext();
-  if (courseHalted || !t || !t.course || !nx) return;
-  // the next chapter still marked "doing" is the one the last answer was on and did not finish (it was short): asking
-  // for it again here would start the same chapter by itself. The Continue chip offers it when the learner wants it.
-  if (t.items[nx.n - 1] && t.items[nx.n - 1].s === 'doing') return;
-  if (queueRunning || streamingLive() || pendingHeld.size || parked || isPaused() || scrub || micBusy() || penMode || sendsPending) return;
-  dlog('course: starting chapter', nx.n, 'of', t.items.length);
-  ask(courseNextQ(nx));
+// ---------------------------------------------------------------- the lesson's plan goes on by itself
+// Its tasks are the lesson's to-do list (a course's chapters are tasks too: applyPlan). Once an answer has played to its
+// end and a task is still unfinished (todo or doing), the next one is asked for, unless the learner is doing something
+// else (a question waiting or set aside, paused, looking back, dictating, drawing, another answer running, a replay).
+// ■ stop halts it (planHalted); the Continue chip still works any time, and a task left "doing" by a short answer is
+// asked for again.
+// A continuation that moves nothing forward (not one task finished since the question was asked) is not asked again:
+// the plan stops with one note in the chat, and that task (autoStalled) is only ever asked for by the Continue chip.
+// lesson.planAuto: the done count when the last automatic question was asked, to see whether it moved anything.
+let planHalted = false;   // ■ stop pressed, an answer of the plan failed, or it could not go on: nothing starts by itself until the learner asks (chat.js ask)
+// The message that asks for the next task, the same for the Continue chip and for the plan going on by itself. It is
+// fixed English; the system prompt (LANGUAGE) has the teacher answer it in the language of the learner's own last question
+const planNextQ = nx => lesson.todo && lesson.todo.course ? `Continue the course with chapter ${nx.n}: ${nx.task}.` : `Continue the lesson: teach task ${nx.n} of the plan, ${nx.task}.`;
+const planBusy = () => queueRunning || streamingLive() || pendingHeld.size || parked || isPaused() || scrub || replaying || micBusy() || penMode || sendsPending;
+async function planGoesOn() {
+  if (planHalted || planBusy() || !lesson) return;
+  const t = lesson.todo, nx = todoNext(), auto = lesson.planAuto;
+  if (!t || !nx) { if (auto) { lesson.planAuto = null; saveSoon(); } return; }   // nothing left: the plan is done
+  // this task was asked for once by the plan and nothing moved forward: never by itself again (the Continue chip teaches it)
+  if (t.items[nx.n - 1].autoStalled) return;
+  const done = t.items.filter(x => x.s === 'done').length;
+  // not one task has been finished since the last automatic question: asking again would only repeat it. Stop (until
+  // the learner asks something) and say why, once — whether the same task stayed where it was or the answer replanned
+  // the list without finishing anything
+  if (auto && auto.done >= done) {
+    lesson.planAuto = null;
+    planHalted = true;   // no task starts by itself again until the learner asks something (chat.js ask lifts it)
+    t.items[nx.n - 1].autoStalled = true;   // this task is never asked for by the plan again (one retry without progress)
+    const why = t.items[nx.n - 1].s === 'doing' ? 'still being taught' : 'still to teach';
+    dlog('plan: no progress after the automatic continuation for', nx.n, '· stopping');
+    chatNote(`The plan could not go on: the lesson asked itself to teach ${t.course ? 'chapter' : 'part'} ${nx.n} (“${nx.task}”), and the answer that came back left it ${why}, with no task finished. It will not ask again; press Continue when you want that task taught.`);
+    saveSoon();
+    return;
+  }
+  dlog('plan: going on by itself with', t.course ? 'chapter' : 'part', nx.n, 'of', t.items.length);
+  ask(planNextQ(nx));   // ask() clears any record of a plan question, so it is set here, right after
+  lesson.planAuto = { n: nx.n, done, at: Date.now() };
+  saveSoon();
 }
 
 // ---------------------------------------------------------------- what the learner found hard
@@ -57,7 +80,7 @@ function signalsPrompt() {
 // history, the recent messages and every answer still playing (or set aside to go on) stay word for word, and the
 // to-do list and board always go with each question anyway. Until the summary is back the full history is
 // still sent: the budget is at most half of the model's context, so the rest is room to spare.
-const COMPACT_BUDGET = 80000, COMPACT_AT = 0.85, COMPACT_KEEP = 0.25;   // tokens; start at 85% of it; keep word for word about 25% of what it leaves for the conversation
+const COMPACT_BUDGET = 200000, COMPACT_AT = 0.85, COMPACT_KEEP = 0.25;   // tokens; start at 85% of it; keep word for word about 25% of what it leaves for the conversation
 const IMAGE_TOKENS = 1600;   // about what one attached picture costs
 let compactBusy = null, ctxSize = null;
 const histMsgs = () => chat.filter(m => m.role === 'user' || m.role === 'assistant');
@@ -65,7 +88,7 @@ const liveMsgs = () => chat.filter(m => (m.role === 'user' || m.role === 'assist
 function compactBudget() {
   const id = settings.model || (models[0] && models[0].id), m = models.find(x => x.id === id);   // the model sendQ uses
   if (!m || !m.context) { dlog('compaction: context size of', id, 'not reported; budget', COMPACT_BUDGET); return COMPACT_BUDGET; }
-  return Math.min(COMPACT_BUDGET, Math.floor(m.context / 2));
+  return Math.min(COMPACT_BUDGET, m.context);   // a model with a smaller window is never sent more than it holds
 }
 // tokens of a request, roughly: about 3.5 characters a token in Latin script, a token a character in others (Devanagari,
 // Chinese, …), so a lesson in Hindi is not undercounted (the provider's real count is logged with each answer)
@@ -119,7 +142,7 @@ function compactSoon(msgs) {
       lesson.compact = { summary: summary.slice(0, 16000), folded: folded0 + fold.length, at: Date.now() };
       for (const m of fold) m.folded = true;
       ctxSize = null;   // measured again from the shorter history
-      compactNote(`⟲ The earlier part of the lesson (${fold.length} messages) is now a summary, so the teacher keeps all of it in view: context about ${fmtTok(size)} → ${fmtTok(histTokens() + 3000)} tokens.`);
+      chatNote(`⟲ The earlier part of the lesson (${fold.length} messages) is now a summary, so the teacher keeps all of it in view: context about ${fmtTok(size)} → ${fmtTok(histTokens() + 3000)} tokens.`);
       saveSoon(); dlog('compaction: done in', Math.round((Date.now() - t0) / 1000) + 's,', summary.length, 'chars of summary; history now about', histTokens(), 'tokens');
     })
     .catch(e => { const why = String(e && e.message || e); dlog('compaction failed (tried again after the next answer):', why); if (lesson && lesson.session === L.session) bubble({ role: 'system', text: `Could not summarise the earlier part of the lesson (${why}). It is tried again after the next answer; until then the whole history is sent.` }); })
@@ -132,14 +155,16 @@ function renderCtx() {
   if (!lesson || !histMsgs().length) { el.hidden = true; return; }
   // the size last measured for the compaction check (the request itself, board and question included), or the same estimate
   const c = ctxSize && ctxSize.session === lesson.session && ctxSize.len === histMsgs().length ? ctxSize.n : histTokens() + 3000;
-  const at = Math.round(compactBudget() * COMPACT_AT), now = c, p = Math.min(1, now / at);
-  el.hidden = false; el.style.setProperty('--p', (p * 100).toFixed(1) + '%');
-  el.classList.toggle('near', p > 0.8); el.classList.toggle('busy', !!compactBusy);
-  el.textContent = compactBusy ? 'summarising…' : `context ${fmtTok(now)} / ${fmtTok(at)}`;
-  el.title = `About ${now.toLocaleString()} tokens go to the model with each question: the system prompt, the lesson history, the board and the plan (an estimate).${lesson.compact && lesson.compact.summary ? ` ${lesson.compact.folded} earlier messages are in it as a summary.` : ''} At ${at.toLocaleString()} the older part is summarised, keeping the latest messages word for word.`;
+  // used against the whole budget (the bar), amber once it nears the point where the older part is summarised
+  const total = compactBudget(), at = Math.round(total * COMPACT_AT), now = c;
+  const cache = lesson.cache && lesson.cache.in ? Math.round(100 * lesson.cache.cached / lesson.cache.in) : null;   // the last request's prompt-cache share, as the provider reported it
+  el.hidden = false; el.style.setProperty('--p', (Math.min(1, now / total) * 100).toFixed(1) + '%');
+  el.classList.toggle('near', now > at * 0.8); el.classList.toggle('busy', !!compactBusy);
+  el.textContent = compactBusy ? 'summarising…' : `context ${fmtTok(now)} / ${fmtTok(total)}${cache != null ? ` · cache ${cache}%` : ''}`;
+  el.title = `About ${now.toLocaleString()} tokens go to the model with each question: the system prompt, the lesson history, the board and the plan (an estimate).${lesson.compact && lesson.compact.summary ? ` ${lesson.compact.folded} earlier messages are in it as a summary.` : ''} At about ${fmtTok(at)} (${Math.round(COMPACT_AT * 100)}% of ${fmtTok(total)}) the older part is summarised, keeping the latest messages word for word.${cache != null ? ` The last request found ${cache}% of its ${lesson.cache.in.toLocaleString()} prompt tokens in the provider's cache.` : ' The provider has not reported how much of the prompt it had cached.'}`;
 }
 // a note in the chat (kept with it; never sent to the model, which only gets questions and answers)
-const compactNote = text => { const m = { role: 'system', text }; chat.push(m); bubble(m); saveSoon(); };
+const chatNote = text => { const m = { role: 'system', text }; chat.push(m); bubble(m); saveSoon(); };
 const COMPACT_SYSTEM = `You compact the earlier part of an ongoing whiteboard lesson into the summary its teacher reads instead of those messages. The teacher keeps the latest messages, the lesson's to-do list and the board itself, so the summary carries what came before. Write plain text under these headings, in this order:
 1. WHAT THE LEARNER WANTS: their goal for the lesson and any steer that changed how it is taught (slower, an analogy, skip a part), still in force.
 2. TAUGHT SO FAR: each idea explained, in order, one or two lines each, with how far it got (finished, or cut off where).
