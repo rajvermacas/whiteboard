@@ -125,7 +125,7 @@ async function restoreInflight(why = 'reload') {
     // the top fork is what ▶ plays after a reload
     parked = forks[forks.length - 1] || null;
     if (parked) liveTurn = parked.turn;
-    renderChat();   // with the words the restored answers had said
+    renderChat(true);   // with the words the restored answers had said
     // each restored answer owns its bubble again, so ▶ carries on in it
     for (const f of forks) f.turn.el = bubbleOf(f.turn);
     // side answers that were waiting: they come in at a sentence once the lesson plays again

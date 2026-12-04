@@ -188,7 +188,13 @@ function applyPlan(turn, plan, replay) {
 // nothing said, nothing done
 function planDone(turn, run) {
   if (!(turn.planNow && turn.planNow.length && lesson && lesson.todo && turn.saidLines > 0)) return;
-  const pr = todoPlan(turn, { done: turn.planNow }); if (pr) enqueue({ todo: pr, turn, run });
+  // one part (a course chapter, the next part of a deep lesson) is done once its lines have played. An answer that
+  // planned several parts finishes only the ones it marked done itself, and the part it was teaching when it ended:
+  // one that stopped after two sentences leaves the rest to teach (Continue offers the next)
+  const m = turn.todoMarks || { done: [], doing: null }, on = Number(m.doing != null ? m.doing : Math.min(...turn.planNow));
+  const done = turn.planNow.length === 1 ? turn.planNow : turn.planNow.filter(n => n === on || m.done.some(k => Number(k) === n));
+  if (done.length < turn.planNow.length) dlog('plan: this answer taught parts', done.join(','), 'of', turn.planNow.join(','), '· the rest stay to teach');
+  const pr = todoPlan(turn, { done }); if (pr) enqueue({ todo: pr, turn, run });
 }
 const fmtTok = n => n > 999 ? (n / 1000).toFixed(n > 9999 ? 0 : 1) + 'k' : String(n);
 // an answer's tokens for the line under it: what went in (and how much of it the provider's cache served), what came out
@@ -438,7 +444,7 @@ async function sendQ(q, opts, opened) {
       linkStatus = { title: 'Going on' }; showThinking();
       const more = messages.concat(
         { role: 'assistant', content: r1.content.slice(-12000) || '(no answer)' },
-        { role: 'user', content: withTab(turn.tab, () => boardNow()) + `You stopped early: your plan was a ${turn.depth} answer and you said only ${turn.saidLines || 0} lines. Go on from exactly where you stopped, with no plan line, no greeting and no recap: finish the whole picture first (every building block, how they connect, one example running through end to end) if it is not complete yet, then go into each component in the order of the flow, ${turn.depth === 'deep' ? 'covering every part you planned' : 'until the idea is fully explained'}. Same beat rhythm (one short say line, then the 2-4 commands that draw it), building on what is already on the board. End with the "next" line.${todoMarksNote(turn)}` });
+        { role: 'user', content: withTab(turn.tab, () => boardNow()) + `You stopped early: your plan was a ${turn.depth} answer and you said only ${turn.saidLines || 0} lines. Go on from exactly where you stopped, with no plan line, no greeting and no recap (never say again a line you already said; your last one was ${JSON.stringify(turn.lastSay || '')}): finish the whole picture first (every building block, how they connect, one example running through end to end) if it is not complete yet, then go into each component in the order of the flow, ${turn.depth === 'deep' ? 'covering every part you planned' : 'until the idea is fully explained'}. Same beat rhythm (one short say line, then the 2-4 commands that draw it), building on what is already on the board. End with the "next" line.${todoMarksNote(turn)}` });
       const r2 = await streamAnswer(more, { ...opts, followUp: true });
       modelApplied = r2.model || modelApplied;
       answer += '\n' + r2.content; r1 = { ...r1, content: r1.content + '\n' + r2.content };
@@ -455,6 +461,22 @@ async function sendQ(q, opts, opened) {
       const r2 = await streamAnswer(follow, { ...opts, followUp: true });
       modelApplied = r2.model || modelApplied;
       answer += '\n' + r2.content;
+    }
+    // A drawing command that could not be drawn is sent back with the reason, once: the lines that talk about it have
+    // played or are queued, so the corrected drawing has to come. One still wrong after that is reported in the chat.
+    const rejected = (turn.rejected || []).splice(0);
+    if (rejected.length && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
+      dlog(rejected.length, 'drawing command(s) rejected: sent back to be fixed');
+      linkStatus = { title: 'Fixing a drawing' }; showThinking();
+      const fix = messages.concat(
+        { role: 'assistant', content: answer.slice(-12000) || '(no answer)' },
+        { role: 'user', content: withTab(turn.tab, () => boardNow()) + `These drawing commands of your answer could not be drawn, so they are NOT on the board:\n${rejected.map(r => `- ${r.why}: ${r.raw}`).join('\n')}\nSend each one again, fixed as the reason says and with the same id, so the board shows what your lines describe. Only those commands: no plan line, no say line, no next line.` });
+      drawing = true;
+      const r3 = await streamAnswer(fix, { ...opts, followUp: true });
+      modelApplied = r3.model || modelApplied;
+      answer += '\n' + r3.content;
+      const still = (turn.rejected || []).splice(0);
+      if (still.length) { const m = { role: 'error', text: `${still.length === 1 ? 'A drawing' : still.length + ' drawings'} of this answer could not be drawn: ${still.map(r => r.why).join(' · ')}` }; chat.push(m); bubble(m); saveSoon(); }
     }
     turn.answered = true;   // every line of the answer is in
     planDone(turn, run);
@@ -536,6 +558,8 @@ function lessonSchema() {
   return (lessonSchemaCache = { type: 'object', required: ['lines'], additionalProperties: false, properties: { lines: { type: 'array', items: item } } });
 }
 // Reads {"lines":[{…},{…}, …]} as it streams: each item is handed on as soon as its closing brace arrives
+// a spoken line compared with the ones already said: case, spacing and punctuation do not count
+const sayKey = t => String(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 function itemReader(onItem) {
   let buf = '', pos = 0, depth = 0, inStr = false, esc = false, start = -1;
   return chunk => {
@@ -597,6 +621,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   };
   const keepLine = l => { if (!turn || !turn.got || skip > 0) return;   // a replay: the lines before were kept the first time
     turn.got.push(l); if (turn.got.length > INFLIGHT_LINES) turn.got.splice(0, turn.got.length - INFLIGHT_LINES); };
+  let repeating = false;   // the follow-up's line just read repeats one already said: its commands are skipped too
   const handleLine = rawLine => {
     let line = rawLine.trim();
     if (!line || /^```/.test(line)) return;
@@ -633,11 +658,22 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         if (it.plan && typeof it.plan === 'object' && !lesson.plan) { lesson.plan = { example: str(it.plan.example, 300), colors: it.plan.colors && typeof it.plan.colors === 'object' ? Object.fromEntries(Object.entries(it.plan.colors).slice(0, 8).map(([k, v]) => [str(k, 40), col(v)])) : {} }; saveSoon(); }
         if (it.say != null) {
           const t = trimSay(str(it.say, 1200)); if (t.length < String(it.say).trim().length) dlog('shortened a long spoken line');
-          put({ say: t, turn, run, voice: Voice.enabled() ? Voice.prepare(t) : null });
+          // a follow-up (go on, the drawing) restates its answer's lines now and then: a line already said is not said
+          // again, nor are the drawings that came with it (they are on the board)
+          const k = sayKey(t), said = turn.saidKeys || (turn.saidKeys = new Set());
+          repeating = followUp && said.has(k);
+          if (repeating) dlog('a line this answer already said, skipped with its drawings:', JSON.stringify(t.slice(0, 60)));
+          else { said.add(k); turn.lastSay = t; put({ say: t, turn, run, voice: Voice.enabled() ? Voice.prepare(t) : null }); }
         }
-        if (it.cmd || it.type || it.op) {
+        if ((it.cmd || it.type || it.op) && !repeating) {
           if (turn.cmds >= limitsOf(turn).cmds) { dlog('over the per-answer command limit, skipped', it.cmd); continue; }
-          const c = normalize(it); if (!c) { dlog('unknown or invalid command skipped', JSON.stringify(it).slice(0, 160)); continue; }
+          const c = normalize(it);
+          if (!c) {   // kept with the reason: the teacher is asked to send it again, fixed, once the reply is in (sendQ)
+            const why = normalizeWhy || `"${str(it.cmd || it.type || it.op, 40)}" is not a drawing command, or its fields do not fit it`;
+            dlog('command rejected:', why, '·', JSON.stringify(it).slice(0, 160));
+            if (turn) (turn.rejected || (turn.rejected = [])).push({ why, raw: JSON.stringify(it).slice(0, 600) });
+            continue;
+          }
           if (c.cmd === 'write' && (turn.writes = (turn.writes || 0) + 1) > limitsOf(turn).writes) { dlog('too much writing: skipped', c.text); continue; }
           if (PICTURE.has(c.cmd)) turn.pics = (turn.pics || 0) + 1;
           turn.cmds++; put({ cmd: c, run, turn });

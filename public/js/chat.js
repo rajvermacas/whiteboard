@@ -18,6 +18,11 @@ msgBox.addEventListener('scroll', () => {
   chatFollow = msgBox.scrollHeight - msgBox.scrollTop - msgBox.clientHeight < 8;
 }, { passive: true });
 msgBox.addEventListener('wheel', e => { if (e.deltaY < 0) chatFollow = false; }, { passive: true });
+// the "↗ tab" tag of a message: its tab's name, and whether the tab is still open
+function paintTabTag(a, m) {
+  a.textContent = '↗ ' + (tabTitle(m.tab) || m.tabTitle || 'tab'); a.title = tabs.has(m.tab) ? 'Show this tab' : 'This tab was closed';
+  a.disabled = !tabs.has(m.tab);
+}
 function bubble(m) {
   const d = document.createElement('div');
   d.className = 'msg ' + m.role;
@@ -32,8 +37,7 @@ function bubble(m) {
   if (m.role === 'user' && m.steer) { const a = document.createElement('span'); a.className = 'steer'; a.textContent = '↪ sent while the teacher was answering'; d.appendChild(a); }
   if (m.tab && m.tab !== TAB_MAIN && (m.role === 'user' || m.role === 'assistant')) {
     const a = document.createElement('button'); a.type = 'button'; a.className = 'tabTag';
-    a.textContent = '↗ ' + (tabTitle(m.tab) || m.tabTitle || 'tab'); a.title = tabs.has(m.tab) ? 'Show this tab' : 'This tab was closed';
-    a.disabled = !tabs.has(m.tab); a.onclick = () => switchTab(m.tab); d.appendChild(a);
+    paintTabTag(a, m); a.onclick = () => switchTab(m.tab); d.appendChild(a);
   }
   if (m.role === 'assistant' && m.topics) renderTopics(d, m);
   if (m.role === 'assistant') { const meta = document.createElement('span'); meta.className = 'meta'; meta.textContent = m.meta || ''; d.appendChild(meta); }
@@ -64,12 +68,22 @@ async function startTopic(t) {
 // the bubble of an answer: t.el, or (renderChat made new bubbles since, e.g. a tab closed after a reload) the one that
 // shows its message. Relies on one bubble per message: every bubble remembers its message (msgRef)
 const bubbleOf = t => t.el && t.el.isConnected ? t.el : t.msg && [...msgBox.children].find(e => e.msgRef === t.msg) || null;
-function renderChat() {
+function renderChat(fresh = false) {
+  // a message already shown keeps its bubble: an answer still coming in writes into that node (turn.el), so a
+  // rename or a closed tab must not swap it for a copy. Only its tab tag is brought up to date.
+  // fresh: every bubble is built again from its message (a restore that changed what the messages say)
+  const had = new Map(fresh ? [] : [...msgBox.children].filter(d => d.msgRef).map(d => [d.msgRef, d]));
   msgBox.textContent = '';
   if (!chat.length) {
     bubble({ role: 'system', text: MCP_MODE ? 'Connected to opencode. Ask your question there: its answer is drawn on this board, and the captions appear here.\nSelect things or sketch with ✏️ Draw; opencode can see both.' : lesson ? `Ask about anything; the teacher answers by drawing on the board.\nAnswers are generated live and can be wrong.` : 'Start a session to begin.' });
   }
-  chat.forEach(bubble);
+  for (const m of chat) {
+    const d = had.get(m);
+    if (!d) { bubble(m); continue; }
+    const tag = d.querySelector('.tabTag'); if (tag) paintTabTag(tag, m);
+    msgBox.appendChild(d);
+  }
+  scrollChat(false);
   renderChips(); renderCtx();
 }
 // Suggested prompts are all written by the model for what is on the board right now; none are fixed. After an

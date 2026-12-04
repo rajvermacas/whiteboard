@@ -35,6 +35,21 @@ loadEnv(path.join(__dirname, '.env'));
 
 const PORT = Number(process.env.PORT || 5173);
 const HOST = process.env.HOST || '127.0.0.1';
+// Only Boardy's own pages may use the API. A page on another site cannot reach it, even with a request the browser sends
+// without asking (a form POST, a text/plain fetch), and a hostname that merely resolves to this computer (DNS rebinding)
+// is refused. Clients outside a browser (mcp.js, the opencode plugin) send no Origin and pass. Bound to every interface
+// (HOST=0.0.0.0) the app is reached by this computer's network address, so only the Origin is checked then.
+const LOCAL_NAMES = new Set(['127.0.0.1', 'localhost', '[::1]', HOST.toLowerCase()]);
+const ANY_HOST = HOST === '0.0.0.0' || HOST === '::';
+function foreignRequest(req) {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!ANY_HOST && !LOCAL_NAMES.has(host.replace(/:\d+$/, ''))) return `host "${host}" is not this computer`;
+  const origin = req.headers.origin;
+  if (origin !== undefined) { let o = null; try { o = new URL(origin).host; } catch {} if (o !== host) return `origin "${origin}" is not this app`; }
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin' && site !== 'none') return `a ${site} request`;
+  return null;
+}
 const API_KEY = process.env.OPENCODE_API_KEY || '';
 const API_BASE = (process.env.OPENCODE_GO_API_BASE || 'https://opencode.ai/zen/go/v1').replace(/\/+$/, '');
 // OpenRouter (optional). Its models appear in the picker as "or:<slug>". OPENROUTER_PROVIDER pins which provider
@@ -775,6 +790,10 @@ function serveStatic(req, res) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
+    if (url.pathname.startsWith('/api/')) {
+      const why = foreignRequest(req);
+      if (why) { console.warn('refused', req.method, url.pathname, '·', why); return sendJSON(res, 403, { error: { code: 'forbidden', message: `Refused: ${why}. Only Boardy's own pages may use its API.` } }); }
+    }
     if (url.pathname === '/api/models' && req.method === 'GET') {
       try { return sendJSON(res, 200, await getModels()); }
       catch (e) { return sendJSON(res, 502, { error: { code: 'upstream_error', message: String(e.message || e) }, models: [{ id: DEFAULT_MODEL, name: DEFAULT_MODEL, efforts: [] }], default: DEFAULT_MODEL }); }
