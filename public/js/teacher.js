@@ -175,7 +175,9 @@ function applyPlan(turn, plan, replay) {
   if (!todoPlans(turn)) return null;   // a side answer or a drill never plans the lesson (todo.js)
   // the same parts as the plan that made the list (compared with those, not with tasks the teacher reworded or added since)
   const same = !!(t && t.parts) && t.parts.length === parts.length && t.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
-  const goOn = same || (inCourse && course && now.length > 0 && Math.min(...now) > 1);   // going on with a course keeps its chapters, however this answer words them
+  // going on keeps the list, however this answer words its parts: a course's later chapter, or the plan's own
+  // continuation (a list the teacher wrote itself has no parts to compare, and finished tasks must stay finished)
+  const goOn = same || (inCourse && course && now.length > 0 && Math.min(...now) > 1) || (!!t && turn.planAsk && todoNext() != null);
   turn.planParts = true;   // its list comes from here: a {"todo":{"new":…}} line of its own does not replace it (todo.js)
   if (!goOn && !replay) todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });   // the goal: what the learner asked for
   const list = lesson.todo;
@@ -359,7 +361,7 @@ async function sendQ(q, opts, opened) {
   if (image) { const im = document.createElement('img'); im.src = image; im.className = 'thumb'; im.alt = 'your sketch'; ub.appendChild(im); }
   const am = { role: 'assistant', text: '', drew: [], meta: '', ...tabTag };
   if (!held) chat.push(am);
-  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, planAsk: !!opts.plan, got: [] };
+  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, planAsk: !!opts.plan || PLAN_Q.test(q), got: [] };
   turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
   turn.steerAsk = !!opts.steer;   // a repair after a reload frames its question the same way this one was asked
   // a steer of an answer that nothing goes back to afterwards (not a side answer or a drill) is the lesson itself now

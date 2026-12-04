@@ -419,14 +419,14 @@ function resetBoard() {
 }
 // nothing of the lesson left: no answer playing, steps, timeline, question tree, look-back, board or chat (the caller sets `lesson`)
 function clearLesson() {
-  stopAll(); liveTurn = null; if (scrub) exitScrub(); resetTabs(); resetBoard(); resetTree(); chat = []; steps = []; updateTimeline(); clearAttachments();
+  planCancel(); stopAll();   // nothing of this lesson goes on by itself in the next one liveTurn = null; if (scrub) exitScrub(); resetTabs(); resetBoard(); resetTree(); chat = []; steps = []; updateTimeline(); clearAttachments();
   clearTimeout(suggestTimer); if (suggestAbort) suggestAbort.abort();   // resetBoard re-rendered the chips: no suggestions for what was cleared
   clearTimeout(bannerTimer); $('#backBanner').hidden = true; $('#tlLabel').textContent = '';
 }
 function applySession(d) {
   if (lesson && d.lesson && lesson.session !== d.lesson.session) inflightLeave();   // leaving it: what is in progress waits for the learner to come back
   closeAllPops();
-  stopAll(); liveTurn = null; scrub = null; document.body.classList.remove('scrubbing'); resetTabs(); resetBoard(); resetTree();
+  planCancel(); stopAll(); liveTurn = null; scrub = null; document.body.classList.remove('scrubbing'); resetTabs(); resetBoard(); resetTree();
   steps = Array.isArray(d.steps) ? d.steps : (d.objs && d.objs.length ? [{ say: '', by: 'teacher', cmds: d.objs.map(c => ({ ...c, _placed: true })), t: 'base' }] : []);
   lesson = d.lesson; todoFromOutline(lesson); sessionCreatedAt = d.createdAt || new Date().toISOString();
   chat = Array.isArray(d.chat) ? d.chat : [];

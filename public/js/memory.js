@@ -15,6 +15,9 @@
 // asked for by the Continue chip. A list the answer replaced (a new plan) counts as moving on.
 // lesson.planAuto: { list, n, s } — the list id, task number and its state when the plan last asked for it by itself.
 let planFor = null, planTimer = null;   // planFor: the session whose plan is to go on
+let planSkip = false;   // stopAll(dropPark) ran (■ stop, clear chat, another session): the answer that was cut ends without going on; asking anything clears it
+const PLAN_Q = /^Continue the (lesson: teach task \d+ of the plan|course with chapter \d+):/;   // the plan's own question (planNextQ), also from the Continue chip
+function planCancel() { clearTimeout(planTimer); planTimer = null; planFor = null; planSkip = true; }
 const PLAN_WAIT_MS = 1500, PLAN_RETRY_MS = 3000;
 // The message that asks for the next task, the same for the Continue chip and for the plan going on by itself. It is
 // fixed English; the system prompt (LANGUAGE) has the teacher answer it in the language of the learner's own last question
@@ -22,6 +25,7 @@ const planNextQ = nx => lesson.todo && lesson.todo.course ? `Continue the course
 const planBusy = () => liveWorking() || pendingHeld.size || parked || isPaused() || scrub || micBusy() || penMode || sendsPending;
 // an answer of this lesson has played to its end: its plan goes on (if anything is left) once the learner is free
 function planSoon(ms = PLAN_WAIT_MS) {
+  if (planSkip) { planSkip = false; return; }   // the queue ended because it was stopped or cleared, not because it played
   if (!lesson || lesson.planHalted) return;
   planFor = lesson.session;
   clearTimeout(planTimer); planTimer = setTimeout(planGoesOn, ms);

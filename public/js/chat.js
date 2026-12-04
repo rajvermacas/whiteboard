@@ -267,7 +267,7 @@ function updateSendBtn() {
   tip(sendBtn, teaching || (p && !scrub) ? 'Send as a side question (↵)' : 'Send (↵)');
   if (!(inkSinceAsk.size && !penMode)) input.placeholder = askPlaceholder();
 }
-$('#stopBtn').onclick = () => { dlog('user: ■ stop'); if (lesson) lesson.planHalted = true; stopAll(true, 'stop button'); };
+$('#stopBtn').onclick = () => { dlog('user: ■ stop'); if (lesson) lesson.planHalted = true; planCancel(); stopAll(true, 'stop button'); };
 // icon buttons: the label shows on hover (and is what screen readers read)
 function tip(el, text) { if (el.dataset.tip !== text) { el.dataset.tip = text; el.setAttribute('aria-label', text); el.removeAttribute('title'); } }
 tip($('#stopBtn'), 'Stop');
@@ -742,6 +742,7 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
+  planSkip = false;
   if (lesson) { lesson.planHalted = false; lesson.planAuto = null; }   // asking anything lifts a ■ stop; the plan's own question (if any) was answered over
   // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
   // left waiting for it (a waiting answer holds off while the pen is on)
@@ -766,7 +767,7 @@ function ask(q, mode = 'fork', extra = {}) {
   if (r.how === 'park') return send(q, { ...extra, side: true });
   return send(q, extra);
 }
-$('#clearChatBtn').onclick = () => { if (!chat.length) return; stopAll(true, 'clear chat'); chat = []; if (lesson) delete lesson.compact; renderChat(); resetTree(); saveSoon(); };
+$('#clearChatBtn').onclick = () => { if (!chat.length) return; planCancel(); stopAll(true, 'clear chat'); chat = []; if (lesson) delete lesson.compact; renderChat(); resetTree(); saveSoon(); };
 $('#selAsk').onclick = () => input.focus();
 $('#selErase').onclick = () => { if (!scrub) learnerErase([...selection]); };
 function learnerErase(ids) { ids = ids.filter(id => objs.has(id) && !objs.get(id).erasing); if (!ids.length) return; recordEdit({ cmd: 'erase', ids: ids.slice() }); eraseIds(ids, { gen }, true, () => performance.now()); }
