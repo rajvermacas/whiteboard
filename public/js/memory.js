@@ -12,6 +12,9 @@ const courseNextQ = nx => `Continue the course with chapter ${nx.n}: ${nx.task}.
 function nextChapter() {
   const t = lesson && lesson.todo, nx = todoNext();
   if (courseHalted || !t || !t.course || !nx) return;
+  // the next chapter still marked "doing" is the one the last answer was on and did not finish (it was short): asking
+  // for it again here would start the same chapter by itself. The Continue chip offers it when the learner wants it.
+  if (t.items[nx.n - 1] && t.items[nx.n - 1].s === 'doing') return;
   if (queueRunning || streamingLive() || pendingHeld.size || parked || isPaused() || scrub || micBusy() || penMode || sendsPending) return;
   dlog('course: starting chapter', nx.n, 'of', t.items.length);
   ask(courseNextQ(nx));

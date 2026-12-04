@@ -23,6 +23,15 @@ function paintTabTag(a, m) {
   a.textContent = '↗ ' + (tabTitle(m.tab) || m.tabTitle || 'tab'); a.title = tabs.has(m.tab) ? 'Show this tab' : 'This tab was closed';
   a.disabled = !tabs.has(m.tab);
 }
+// the bubble's tab tag, brought in line with its message now: added, renamed, or removed when the message is back on the
+// main board (a closed tab moves its messages there). renderChat reuses a live bubble, so the tag cannot be made once only
+function syncTabTag(d, m) {
+  const has = m.tab && m.tab !== TAB_MAIN && (m.role === 'user' || m.role === 'assistant');
+  let a = d.querySelector('.tabTag');
+  if (!has) { if (a) a.remove(); return; }
+  if (!a) { a = document.createElement('button'); a.type = 'button'; a.className = 'tabTag'; a.onclick = () => switchTab(m.tab); d.insertBefore(a, d.querySelector('.topics, .meta')); }
+  paintTabTag(a, m);
+}
 function bubble(m) {
   const d = document.createElement('div');
   d.className = 'msg ' + m.role;
@@ -35,10 +44,7 @@ function bubble(m) {
   }
   if (m.role === 'user' && m.via === 'popup') { const a = document.createElement('span'); a.className = 'steer'; a.textContent = '💬 sent from an Ask whiteboard popup'; d.appendChild(a); }
   if (m.role === 'user' && m.steer) { const a = document.createElement('span'); a.className = 'steer'; a.textContent = '↪ sent while the teacher was answering'; d.appendChild(a); }
-  if (m.tab && m.tab !== TAB_MAIN && (m.role === 'user' || m.role === 'assistant')) {
-    const a = document.createElement('button'); a.type = 'button'; a.className = 'tabTag';
-    paintTabTag(a, m); a.onclick = () => switchTab(m.tab); d.appendChild(a);
-  }
+  syncTabTag(d, m);
   if (m.role === 'assistant' && m.topics) renderTopics(d, m);
   if (m.role === 'assistant') { const meta = document.createElement('span'); meta.className = 'meta'; meta.textContent = m.meta || ''; d.appendChild(meta); }
   d.msgRef = m; msgBox.appendChild(d); scrollChat(m.role === 'user');
@@ -73,15 +79,27 @@ function renderChat(fresh = false) {
   // rename or a closed tab must not swap it for a copy. Only its tab tag is brought up to date.
   // fresh: every bubble is built again from its message (a restore that changed what the messages say)
   const had = new Map(fresh ? [] : [...msgBox.children].filter(d => d.msgRef).map(d => [d.msgRef, d]));
+  // a waiting side question's bubble is not in `chat` yet (it joins when its answer takes over): keep it on screen,
+  // right after as many of the chat's messages as it followed (its ✕ Cancel lives in it)
+  const inChat = new Set(chat), pendingMsgs = new Set([...pendingHeld].map(t => t.heldUser && t.heldUser.msg).filter(Boolean));
+  const keep = new Map(); let seen = 0;
+  for (const d of msgBox.children) {
+    if (!d.msgRef) continue;
+    if (inChat.has(d.msgRef)) { seen++; continue; }
+    if (!pendingMsgs.has(d.msgRef)) continue;   // anything else not in the chat (a note, a cleared lesson) is not kept
+    keep.set(seen, [...(keep.get(seen) || []), d]);
+  }
   msgBox.textContent = '';
   if (!chat.length) {
     bubble({ role: 'system', text: MCP_MODE ? 'Connected to opencode. Ask your question there: its answer is drawn on this board, and the captions appear here.\nSelect things or sketch with ✏️ Draw; opencode can see both.' : lesson ? `Ask about anything; the teacher answers by drawing on the board.\nAnswers are generated live and can be wrong.` : 'Start a session to begin.' });
   }
+  let n = 0;
+  const placeKept = () => { for (const d of keep.get(n) || []) { syncTabTag(d, d.msgRef); msgBox.appendChild(d); } };
+  placeKept();
   for (const m of chat) {
     const d = had.get(m);
-    if (!d) { bubble(m); continue; }
-    const tag = d.querySelector('.tabTag'); if (tag) paintTabTag(tag, m);
-    msgBox.appendChild(d);
+    if (!d) bubble(m); else { syncTabTag(d, m); msgBox.appendChild(d); }
+    n++; placeKept();
   }
   scrollChat(false);
   renderChips(); renderCtx();
@@ -487,8 +505,12 @@ function cancelButton(t, ub) {
 }
 // a tab removed while the turn still names it: the turn and its messages go back to the board it was opened from
 function forgetTab(t, back) {
-  t.tab = back; for (const m of [t.msg, t.userMsg, t.heldUser && t.heldUser.msg].filter(Boolean)) { if (back === TAB_MAIN) { delete m.tab; delete m.tabTitle; } else { m.tab = back; m.tabTitle = tabTitle(back); } }
-  for (const el of [t.el, t.userEl, t.heldUser && t.heldUser.el].filter(Boolean)) el.querySelectorAll('.tabTag').forEach(x => x.remove());
+  t.tab = back;
+  for (const [el, m] of [[t.userEl, t.userMsg], [t.el, t.msg], [t.heldUser && t.heldUser.el, t.heldUser && t.heldUser.msg]]) {
+    if (!el || !m) continue;
+    if (back === TAB_MAIN) { delete m.tab; delete m.tabTitle; } else { m.tab = back; m.tabTitle = tabTitle(back); }
+    syncTabTag(el, m);   // its bubble may stay on screen (renderChat reuses it): the tag follows, or goes on the main board
+  }
 }
 function cancelHeld(t) {
   if (!pendingHeld.has(t)) return;

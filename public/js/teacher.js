@@ -188,13 +188,20 @@ function applyPlan(turn, plan, replay) {
 // nothing said, nothing done
 function planDone(turn, run) {
   if (!(turn.planNow && turn.planNow.length && lesson && lesson.todo && turn.saidLines > 0)) return;
-  // one part (a course chapter, the next part of a deep lesson) is done once its lines have played. An answer that
-  // planned several parts finishes only the ones it marked done itself, and the part it was teaching when it ended:
-  // one that stopped after two sentences leaves the rest to teach (Continue offers the next)
-  const m = turn.todoMarks || { done: [], doing: null }, on = Number(m.doing != null ? m.doing : Math.min(...turn.planNow));
-  const done = turn.planNow.length === 1 ? turn.planNow : turn.planNow.filter(n => n === on || m.done.some(k => Number(k) === n));
-  if (done.length < turn.planNow.length) dlog('plan: this answer taught parts', done.join(','), 'of', turn.planNow.join(','), '· the rest stay to teach');
-  const pr = todoPlan(turn, { done }); if (pr) enqueue({ todo: pr, turn, run });
+  // the lines this answer was expected to say (the same "go on" threshold sendQ uses): one that reached it, at once or
+  // after the go-on, taught its whole plan and finishes every part as before. Only one still short after the go-on
+  // finishes just the parts it marked done itself and the one it was on; a single part (a course chapter) it was still
+  // on stays "doing" and the Continue chip offers it (nextChapter does not start a chapter again by itself)
+  const want = turn.light && !turn.steersMain && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
+  const short = (turn.saidByAnswer != null ? turn.saidByAnswer : (turn.saidLines || 0)) < Math.ceil(want * 0.75);
+  const m = turn.todoMarks || { done: [], doing: null };
+  // the part it was on: its last mark (todo.js clears doing once that part is marked done), else the first it planned
+  const on = Number(m.doing != null ? m.doing : m.done.length ? Math.max(...m.done.map(Number)) : Math.min(...turn.planNow));
+  const done = !short ? turn.planNow
+    : turn.planNow.length === 1 ? []   // still short: the chapter is not done
+    : turn.planNow.filter(n => n === on || m.done.some(k => Number(k) === n));
+  if (done.length < turn.planNow.length) dlog('plan: this answer taught parts', done.join(',') || 'none', 'of', turn.planNow.join(','), '· the rest stay to teach');
+  const pr = todoPlan(turn, short && turn.planNow.length === 1 ? { done, doing: on } : { done }); if (pr) enqueue({ todo: pr, turn, run });
 }
 const fmtTok = n => n > 999 ? (n / 1000).toFixed(n > 9999 ? 0 : 1) + 'k' : String(n);
 // an answer's tokens for the line under it: what went in (and how much of it the provider's cache served), what came out
@@ -415,17 +422,21 @@ async function sendQ(q, opts, opened) {
     linkStatus = null; showThinking();
     const first = { ...opts, search: searched };
     let r1;
+    // a discarded attempt's drawing rejections and said lines were never seen by the learner: they must not reach the
+    // fix request, nor make the new attempt's follow-up skip a line as one "already said"
+    const discard = () => { turn.rejected = []; turn.saidKeys = new Set(); turn.lastSay = ''; };
     // a completely empty reply (no text, no thinking) is usually a provider hiccup: retry once quietly
     try { r1 = await streamAnswer(messages, first); }
     catch (e) {
       if (myAbort.signal.aborted || turn.cmds) throw e;
-      if (e.code === 'empty' || e.code === 'no_lines' || e.code === 'not_structured') { dlog('retrying once: the answer was', e.code === 'empty' ? 'empty' : 'unusable'); r1 = await streamAnswer(messages, first); }
+      if (e.code === 'empty' || e.code === 'no_lines' || e.code === 'not_structured') { dlog('retrying once: the answer was', e.code === 'empty' ? 'empty' : 'unusable'); discard(); r1 = await streamAnswer(messages, first); }
       else if (e.code === 'thinking_budget' && lowerEffort(model, effort)) {
         // it thought until the token limit without answering: try once more with the lowest reasoning level
         const low = lowerEffort(model, effort);
         dlog('thinking used the whole budget at', effort || 'auto', '· retrying at', low);
         linkStatus = { title: 'Thought too long', detail: `trying again with ${low} reasoning` }; showThinking();
         effort = low; opts.effort = first.effort = low; reasoningChars = 0;
+        discard();
         r1 = await streamAnswer(messages, first);
       } else throw e;
     }
@@ -449,6 +460,9 @@ async function sendQ(q, opts, opened) {
       modelApplied = r2.model || modelApplied;
       answer += '\n' + r2.content; r1 = { ...r1, content: r1.content + '\n' + r2.content };
     }
+    // the lines it had said when it finished teaching (before the drawing request): planDone judges "short" by this,
+    // so one caption added by the forced drawing reply cannot make a still-short answer look complete
+    turn.saidByAnswer = turn.saidLines || 0;
     // The teacher must teach by drawing. If the answer was mostly talk, ask once for the picture.
     const shape = shapeOf(turn);   // decided once, before the follow-up: its own say lines cannot change it
     if ((turn.pics || 0) < (DEPTH_LIMITS[shape] || DEPTH_LIMITS.explain).minPics && !myAbort.signal.aborted && run.gen === gen) {
@@ -464,20 +478,9 @@ async function sendQ(q, opts, opened) {
     }
     // A drawing command that could not be drawn is sent back with the reason, once: the lines that talk about it have
     // played or are queued, so the corrected drawing has to come. One still wrong after that is reported in the chat.
-    const rejected = (turn.rejected || []).splice(0);
-    if (rejected.length && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
-      dlog(rejected.length, 'drawing command(s) rejected: sent back to be fixed');
-      linkStatus = { title: 'Fixing a drawing' }; showThinking();
-      const fix = messages.concat(
-        { role: 'assistant', content: answer.slice(-12000) || '(no answer)' },
-        { role: 'user', content: withTab(turn.tab, () => boardNow()) + `These drawing commands of your answer could not be drawn, so they are NOT on the board:\n${rejected.map(r => `- ${r.why}: ${r.raw}`).join('\n')}\nSend each one again, fixed as the reason says and with the same id, so the board shows what your lines describe. Only those commands: no plan line, no say line, no next line.` });
-      drawing = true;
-      const r3 = await streamAnswer(fix, { ...opts, followUp: true });
-      modelApplied = r3.model || modelApplied;
-      answer += '\n' + r3.content;
-      const still = (turn.rejected || []).splice(0);
-      if (still.length) { const m = { role: 'error', text: `${still.length === 1 ? 'A drawing' : still.length + ' drawings'} of this answer could not be drawn: ${still.map(r => r.why).join(' · ')}` }; chat.push(m); bubble(m); saveSoon(); }
-    }
+    // The repair can never fail the answer: the answer is complete, only its repair pass failed (an error note says so).
+    const r3 = await fixDrawings({ turn, answer, messages, opts, signal: myAbort.signal, status: s => { linkStatus = s; showThinking(); } });
+    if (r3 && r3.model) modelApplied = r3.model;
     turn.answered = true;   // every line of the answer is in
     planDone(turn, run);
   } catch (err) {
@@ -537,6 +540,36 @@ async function sendQ(q, opts, opened) {
   }
 }
 
+// The drawing commands of an answer that could not be drawn are sent back to the teacher once, with the reason, to be
+// fixed with the same id. Its own request may allow as many commands again as were rejected, so the command limit that
+// the answer already reached does not drop the repair. It never fails the answer: the answer is complete, only this
+// optional repair pass can fail, and that is one note in the chat (or nothing, when the learner stopped it).
+// messages: the answer's conversation, or a function that builds it (after a reload's replay, once that is done)
+async function fixDrawings({ turn, answer, messages, opts, signal, status = () => {} }) {
+  const rejected = (turn.rejected || []).splice(0);
+  if (!rejected.length || signal.aborted || !(opts.run.gen === gen || pendingHeld.has(turn))) return null;
+  dlog(rejected.length, 'drawing command(s) rejected: sent back to be fixed');
+  status({ title: 'Fixing a drawing' });
+  let r;
+  try {
+    const base = typeof messages === 'function' ? await messages() : messages;
+    if (signal.aborted) return null;
+    const fix = base.concat(
+      { role: 'assistant', content: String(answer || '').slice(-12000) || '(no answer)' },
+      { role: 'user', content: withTab(turn.tab, () => boardNow()) + `These drawing commands of your answer could not be drawn, so they are NOT on the board:\n${rejected.map(x => `- ${x.why}: ${x.raw}`).join('\n')}\nSend each one again, fixed as the reason says and with the same id, so the board shows what your lines describe. Only those commands: no plan line, no say line, no next line.` });
+    r = await streamAnswer(fix, { ...opts, followUp: true, extraCmds: rejected.length });
+  } catch (e) {
+    if (signal.aborted || e.name === 'AbortError') return null;   // the learner stopped it: the answer stands as it is
+    dlog('the drawing fix failed:', e.code || '', e.message || '');
+    const m = { role: 'error', text: `A drawing of this answer could not be fixed: ${e.message || e.code || 'the request failed'}.` };
+    chat.push(m); bubble(m); saveSoon();
+    return null;
+  }
+  const still = (turn.rejected || []).splice(0);
+  if (still.length) { const m = { role: 'error', text: `${still.length === 1 ? 'A drawing' : still.length + ' drawings'} of this answer could not be drawn: ${still.map(x => x.why).join(' · ')}` }; chat.push(m); bubble(m); saveSoon(); }
+  return r;
+}
+
 // One streamed Chat Completions call. Say lines and board commands are queued as each line completes.
 // The JSON schema of a lesson answer (structured output, for the models the server lists): {"lines":[item…]}, each
 // item one line of the JSON Lines format. Commands are held to the board's own command names; their fields stay free
@@ -579,10 +612,10 @@ function itemReader(onItem) {
 // The stream is held on the server under its own id (heldstreams.js): when the browser stops reading because another
 // lesson was opened or the page reloads (turn.keepStream / unloading), the model answers on and the browser reads it all
 // again later with replay: { id, skip } (skip: the items it had already taken in). Ended any other way, it is dropped.
-async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false, replay = null }) {
+async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false, replay = null, extraCmds = 0 }) {
   // put: the items taken in so far, counting those before a replay (so leaving again mid-replay saves the right place)
   const stream = { id: replay ? replay.id : uuid(), put: replay ? replay.skip : 0 }; let skip = replay ? replay.skip : 0;
-  if (turn) turn.stream = stream;
+  if (turn) { turn.stream = stream; turn.followUp = followUp; }   // followUp saved: a reload replays with the same dedupe
   let content = '', partial = '', jsonBuf = null, strays = 0, used = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
   let usage = null, firstT = 0;   // the provider's token count (last chunk) and when the reply started arriving
   // brace depth outside strings: >0 means the JSON object continues on the next line
@@ -606,10 +639,11 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     if (!b.cmds.some(x => x.cmd && PICTURE.has(x.cmd.cmd) && x.cmd.cmd !== 'highlight')) dlog('thin beat: a line with no new picture', JSON.stringify(b.say.say.slice(0, 60)));
     enqueue(b.say); b.cmds.forEach(enqueue);
   };
-  const put = (item, counts = true) => {
+  const put = (item, counts = true, silent = false) => {
     if (counts) used++;   // a plan line alone is not an answer (still "nothing usable": asked again)
     if (skip > 0) { skip--; return; }   // a replay: this one was taken in before
     stream.put++;
+    if (silent) return;   // a line this answer already said (H-2): counted for the replay, not said again
     if (item.say != null) {
       if (turn) turn.saidLines = (turn.saidLines || 0) + 1;
       flushBeat();
@@ -621,7 +655,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   };
   const keepLine = l => { if (!turn || !turn.got || skip > 0) return;   // a replay: the lines before were kept the first time
     turn.got.push(l); if (turn.got.length > INFLIGHT_LINES) turn.got.splice(0, turn.got.length - INFLIGHT_LINES); };
-  let repeating = false;   // the follow-up's line just read repeats one already said: its commands are skipped too
+  let repeating = false;   // the follow-up's line just read repeats one already said
   const handleLine = rawLine => {
     let line = rawLine.trim();
     if (!line || /^```/.test(line)) return;
@@ -658,20 +692,23 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         if (it.plan && typeof it.plan === 'object' && !lesson.plan) { lesson.plan = { example: str(it.plan.example, 300), colors: it.plan.colors && typeof it.plan.colors === 'object' ? Object.fromEntries(Object.entries(it.plan.colors).slice(0, 8).map(([k, v]) => [str(k, 40), col(v)])) : {} }; saveSoon(); }
         if (it.say != null) {
           const t = trimSay(str(it.say, 1200)); if (t.length < String(it.say).trim().length) dlog('shortened a long spoken line');
-          // a follow-up (go on, the drawing) restates its answer's lines now and then: a line already said is not said
-          // again, nor are the drawings that came with it (they are on the board)
+          // a follow-up (go on, the drawing) restates its answer's lines now and then: the line is not said again, only
+          // it is skipped — the drawing commands after it still come (the forced drawing reply often reuses a heading)
           const k = sayKey(t), said = turn.saidKeys || (turn.saidKeys = new Set());
           repeating = followUp && said.has(k);
-          if (repeating) dlog('a line this answer already said, skipped with its drawings:', JSON.stringify(t.slice(0, 60)));
+          if (repeating) { dlog('a line this answer already said, skipped:', JSON.stringify(t.slice(0, 60))); put(null, false, true); }
           else { said.add(k); turn.lastSay = t; put({ say: t, turn, run, voice: Voice.enabled() ? Voice.prepare(t) : null }); }
         }
-        if ((it.cmd || it.type || it.op) && !repeating) {
-          if (turn.cmds >= limitsOf(turn).cmds) { dlog('over the per-answer command limit, skipped', it.cmd); continue; }
+        if (it.cmd || it.type || it.op) {
+          // a fix reply (H-3) may send again as many commands as were rejected, over the answer's own limit
+          if (turn.cmds >= limitsOf(turn).cmds + extraCmds) { dlog('over the per-answer command limit, skipped', it.cmd); continue; }
           const c = normalize(it);
           if (!c) {   // kept with the reason: the teacher is asked to send it again, fixed, once the reply is in (sendQ)
             const why = normalizeWhy || `"${str(it.cmd || it.type || it.op, 40)}" is not a drawing command, or its fields do not fit it`;
+            const raw = JSON.stringify(it).slice(0, 600);
             dlog('command rejected:', why, '·', JSON.stringify(it).slice(0, 160));
-            if (turn) (turn.rejected || (turn.rejected = [])).push({ why, raw: JSON.stringify(it).slice(0, 600) });
+            const list = turn.rejected || (turn.rejected = []);   // a replay reads the same item again: not twice in the list
+            if (!list.some(x => x.raw === raw)) list.push({ why, raw });
             continue;
           }
           if (c.cmd === 'write' && (turn.writes = (turn.writes || 0) + 1) > limitsOf(turn).writes) { dlog('too much writing: skipped', c.text); continue; }
