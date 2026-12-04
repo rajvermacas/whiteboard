@@ -29,7 +29,8 @@ function syncTabTag(d, m) {
   const has = m.tab && m.tab !== TAB_MAIN && (m.role === 'user' || m.role === 'assistant');
   let a = d.querySelector('.tabTag');
   if (!has) { if (a) a.remove(); return; }
-  if (!a) { a = document.createElement('button'); a.type = 'button'; a.className = 'tabTag'; a.onclick = () => switchTab(m.tab); d.insertBefore(a, d.querySelector('.topics, .meta')); }
+  if (!a) { a = document.createElement('button'); a.type = 'button'; a.className = 'tabTag'; d.insertBefore(a, d.querySelector('.topics, .meta')); }
+  a.onclick = () => switchTab(m.tab);   // the message may have moved to another tab (a closed one): the click must follow it now, not the tab it was made for
   paintTabTag(a, m);
 }
 function bubble(m) {

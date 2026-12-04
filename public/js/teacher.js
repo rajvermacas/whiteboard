@@ -192,16 +192,36 @@ function planDone(turn, run) {
   // after the go-on, taught its whole plan and finishes every part as before. Only one still short after the go-on
   // finishes just the parts it marked done itself and the one it was on; a single part (a course chapter) it was still
   // on stays "doing" and the Continue chip offers it (nextChapter does not start a chapter again by itself)
-  const want = turn.light && !turn.steersMain && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
+  const want = wantSays(turn);
   const short = (turn.saidByAnswer != null ? turn.saidByAnswer : (turn.saidLines || 0)) < Math.ceil(want * 0.75);
   const m = turn.todoMarks || { done: [], doing: null };
-  // the part it was on: its last mark (todo.js clears doing once that part is marked done), else the first it planned
-  const on = Number(m.doing != null ? m.doing : m.done.length ? Math.max(...m.done.map(Number)) : Math.min(...turn.planNow));
+  // the part it was on: its last mark (todo.js clears doing once that part is marked done), else the first it planned.
+  // A stray mark for a part this answer never planned must not move it: the Continue chip would offer the wrong task
+  const last = Number(m.doing != null ? m.doing : m.done.length ? Math.max(...m.done.map(Number)) : NaN);
+  const on = turn.planNow.includes(last) ? last : Math.min(...turn.planNow);
   const done = !short ? turn.planNow
     : turn.planNow.length === 1 ? []   // still short: the chapter is not done
     : turn.planNow.filter(n => n === on || m.done.some(k => Number(k) === n));
   if (done.length < turn.planNow.length) dlog('plan: this answer taught parts', done.join(',') || 'none', 'of', turn.planNow.join(','), '· the rest stay to teach');
-  const pr = todoPlan(turn, short && turn.planNow.length === 1 ? { done, doing: on } : { done }); if (pr) enqueue({ todo: pr, turn, run });
+  // a short single part (a course chapter) is reopened even when the teacher already marked it done itself: planDone's
+  // call wins, or the course would start the next chapter over an unfinished one (todo.js applies "reopen")
+  const pr = todoPlan(turn, short && turn.planNow.length === 1 ? { done, doing: on, reopen: true } : { done }); if (pr) enqueue({ todo: pr, turn, run });
+}
+// the spoken lines a planned answer was expected to say (the "go on" threshold): one still under 3/4 of them is clearly
+// short, one a line short of it is a complete answer. sendQ and a reload's continuation both judge with this, so the
+// same answer's plan comes out the same whether the page was reloaded or not
+const wantSays = turn => turn.light && !turn.steersMain && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
+const shortOfPlan = turn => (turn.saidLines || 0) < Math.ceil(wantSays(turn) * 0.75);
+// An explain or deep answer that stopped well short of its own plan goes on once, from where it stopped: the learner
+// should not have to ask follow-ups to get the rest of what the plan promised. One go-on per answer (turn.goOn is saved
+// with it), so a reload in the middle of the go-on asks for the rest, never for a second go-on.
+async function goOnOnce(turn, messages, opts, content) {
+  turn.goOn = true;
+  dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', wantSays(turn) + '+, asks again under', Math.ceil(wantSays(turn) * 0.75) + '): asking it to go on ·', String(content || '').length, 'chars · ends', JSON.stringify(String(content || '').trim().slice(-160)));
+  const more = messages.concat(
+    { role: 'assistant', content: String(content || '').slice(-12000) || '(no answer)' },
+    { role: 'user', content: withTab(turn.tab, () => boardNow()) + `You stopped early: your plan was a ${turn.depth} answer and you said only ${turn.saidLines || 0} lines. Go on from exactly where you stopped, with no plan line, no greeting and no recap (never say again a line you already said; your last one was ${JSON.stringify(turn.lastSay || '')}): finish the whole picture first (every building block, how they connect, one example running through end to end) if it is not complete yet, then go into each component in the order of the flow, ${turn.depth === 'deep' ? 'covering every part you planned' : 'until the idea is fully explained'}. Same beat rhythm (one short say line, then the 2-4 commands that draw it), building on what is already on the board. End with the "next" line.${todoMarksNote(turn)}` });
+  return streamAnswer(more, { ...opts, followUp: true });
 }
 const fmtTok = n => n > 999 ? (n / 1000).toFixed(n > 9999 ? 0 : 1) + 'k' : String(n);
 // an answer's tokens for the line under it: what went in (and how much of it the provider's cache served), what came out
@@ -333,6 +353,7 @@ async function sendQ(q, opts, opened) {
   if (!held) chat.push(am);
   const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
   turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
+  turn.steerAsk = !!opts.steer;   // a repair after a reload frames its question the same way this one was asked
   // a steer of an answer that nothing goes back to afterwards (not a side answer or a drill) is the lesson itself now
   turn.steersMain = !!opts.steer && !(root && ((root.light && !root.steersMain) || root.aside || root.ownTab)); turn.steerBase = opts.steer && !opts.steerOf ? askedIn : null;
   if (opts.steer && root) { turn.goalAsk = rootAsk; turn.goalSteers = steers; }
@@ -441,24 +462,18 @@ async function sendQ(q, opts, opened) {
       } else throw e;
     }
     modelApplied = r1.model;
-    let answer = r1.content;
+    let answer = r1.content; turn.answer = answer;   // the whole answer's text, kept for the repair after a reload
     // An explain or deep answer that stopped well short of its own plan goes on once, from where it stopped: the
     // learner should not have to ask follow-ups to get the rest of what the plan promised.
     // a side answer goes on only when it planned deep: an explain there stays short, the lesson waits for it. A steer
     // of the main answer is the lesson itself now, so it goes on like a main answer. One still waiting to take over
     // goes on too (another answer taking over meanwhile changed gen, not its place)
-    const want = turn.light && !turn.steersMain && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
-    // only when clearly short (under 3/4 of the plan's lines): one line short of it is a complete answer, and asking
-    // again costs a whole request (the history in again) and a pause before the rest
-    if ((turn.saidLines || 0) < Math.ceil(want * 0.75) && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
-      dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', want + '+, asks again under', Math.ceil(want * 0.75) + '): asking it to go on · finish', r1.finish || '?', '·', r1.content.length, 'chars · ends', JSON.stringify(r1.content.trim().slice(-160)));
+    // only when clearly short (under 3/4 of the plan's lines), and never twice for one answer (turn.goOn)
+    if (!turn.goOn && shortOfPlan(turn) && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
       linkStatus = { title: 'Going on' }; showThinking();
-      const more = messages.concat(
-        { role: 'assistant', content: r1.content.slice(-12000) || '(no answer)' },
-        { role: 'user', content: withTab(turn.tab, () => boardNow()) + `You stopped early: your plan was a ${turn.depth} answer and you said only ${turn.saidLines || 0} lines. Go on from exactly where you stopped, with no plan line, no greeting and no recap (never say again a line you already said; your last one was ${JSON.stringify(turn.lastSay || '')}): finish the whole picture first (every building block, how they connect, one example running through end to end) if it is not complete yet, then go into each component in the order of the flow, ${turn.depth === 'deep' ? 'covering every part you planned' : 'until the idea is fully explained'}. Same beat rhythm (one short say line, then the 2-4 commands that draw it), building on what is already on the board. End with the "next" line.${todoMarksNote(turn)}` });
-      const r2 = await streamAnswer(more, { ...opts, followUp: true });
+      const r2 = await goOnOnce(turn, messages, opts, r1.content);
       modelApplied = r2.model || modelApplied;
-      answer += '\n' + r2.content; r1 = { ...r1, content: r1.content + '\n' + r2.content };
+      answer += '\n' + r2.content; turn.answer = answer; r1 = { ...r1, content: r1.content + '\n' + r2.content };
     }
     // the lines it had said when it finished teaching (before the drawing request): planDone judges "short" by this,
     // so one caption added by the forced drawing reply cannot make a still-short answer look complete
@@ -474,15 +489,16 @@ async function sendQ(q, opts, opened) {
       drawing = true;
       const r2 = await streamAnswer(follow, { ...opts, followUp: true });
       modelApplied = r2.model || modelApplied;
-      answer += '\n' + r2.content;
+      answer += '\n' + r2.content; turn.answer = answer;
     }
     // A drawing command that could not be drawn is sent back with the reason, once: the lines that talk about it have
     // played or are queued, so the corrected drawing has to come. One still wrong after that is reported in the chat.
     // The repair can never fail the answer: the answer is complete, only its repair pass failed (an error note says so).
     const r3 = await fixDrawings({ turn, answer, messages, opts, signal: myAbort.signal, status: s => { linkStatus = s; showThinking(); } });
     if (r3 && r3.model) modelApplied = r3.model;
-    turn.answered = true;   // every line of the answer is in
-    planDone(turn, run);
+    // ■ during that repair stopped the answer: its lines are not all played, so the plan is not finished here (the
+    // queue was wiped; the learner can still go on from the Continue chip)
+    if (!myAbort.signal.aborted) { turn.answered = true; planDone(turn, run); }   // every line of the answer is in
   } catch (err) {
     // Safari aborts the fetch as the page goes away: not an error, not a Stop (base.js). If the page stays after all, it was a cut
     if (unloading) { await afterUnload(); if (err.name !== 'AbortError' && !myAbort.signal.aborted) err = Object.assign(new Error(''), { code: 'cut_off' }); }
@@ -557,7 +573,7 @@ async function fixDrawings({ turn, answer, messages, opts, signal, status = () =
     const fix = base.concat(
       { role: 'assistant', content: String(answer || '').slice(-12000) || '(no answer)' },
       { role: 'user', content: withTab(turn.tab, () => boardNow()) + `These drawing commands of your answer could not be drawn, so they are NOT on the board:\n${rejected.map(x => `- ${x.why}: ${x.raw}`).join('\n')}\nSend each one again, fixed as the reason says and with the same id, so the board shows what your lines describe. Only those commands: no plan line, no say line, no next line.` });
-    r = await streamAnswer(fix, { ...opts, followUp: true, extraCmds: rejected.length });
+    r = await streamAnswer(fix, { ...opts, followUp: true, extraCmds: rejected.length, extraWrites: rejected.filter(x => x.write).length });
   } catch (e) {
     if (signal.aborted || e.name === 'AbortError') return null;   // the learner stopped it: the answer stands as it is
     dlog('the drawing fix failed:', e.code || '', e.message || '');
@@ -612,7 +628,7 @@ function itemReader(onItem) {
 // The stream is held on the server under its own id (heldstreams.js): when the browser stops reading because another
 // lesson was opened or the page reloads (turn.keepStream / unloading), the model answers on and the browser reads it all
 // again later with replay: { id, skip } (skip: the items it had already taken in). Ended any other way, it is dropped.
-async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false, replay = null, extraCmds = 0 }) {
+async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false, replay = null, extraCmds = 0, extraWrites = 0 }) {
   // put: the items taken in so far, counting those before a replay (so leaving again mid-replay saves the right place)
   const stream = { id: replay ? replay.id : uuid(), put: replay ? replay.skip : 0 }; let skip = replay ? replay.skip : 0;
   if (turn) { turn.stream = stream; turn.followUp = followUp; }   // followUp saved: a reload replays with the same dedupe
@@ -700,7 +716,7 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
           else { said.add(k); turn.lastSay = t; put({ say: t, turn, run, voice: Voice.enabled() ? Voice.prepare(t) : null }); }
         }
         if (it.cmd || it.type || it.op) {
-          // a fix reply (H-3) may send again as many commands as were rejected, over the answer's own limit
+          // a fix reply (H-3) may send again as many commands, and as many writes, as were rejected: over the answer's limits
           if (turn.cmds >= limitsOf(turn).cmds + extraCmds) { dlog('over the per-answer command limit, skipped', it.cmd); continue; }
           const c = normalize(it);
           if (!c) {   // kept with the reason: the teacher is asked to send it again, fixed, once the reply is in (sendQ)
@@ -708,12 +724,17 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
             const raw = JSON.stringify(it).slice(0, 600);
             dlog('command rejected:', why, '·', JSON.stringify(it).slice(0, 160));
             const list = turn.rejected || (turn.rejected = []);   // a replay reads the same item again: not twice in the list
-            if (!list.some(x => x.raw === raw)) list.push({ why, raw });
+            const kind = String(it.cmd || it.type || it.op).toLowerCase();
+            if (!list.some(x => x.raw === raw)) list.push({ why, raw, write: (ALIASES[kind] || kind) === 'write' });   // a rejected write gets a write allowed again in the repair
             continue;
           }
-          if (c.cmd === 'write' && (turn.writes = (turn.writes || 0) + 1) > limitsOf(turn).writes) { dlog('too much writing: skipped', c.text); continue; }
+          // the write limit too, extraWrites included: one dropped here never reaches the rejection list, so its drawing
+          // would be silently missing (the case extraCmds was added for)
+          if (c.cmd === 'write' && (turn.writes || 0) >= limitsOf(turn).writes + extraWrites) { dlog('too much writing: skipped', c.text); continue; }
           if (PICTURE.has(c.cmd)) turn.pics = (turn.pics || 0) + 1;
-          turn.cmds++; put({ cmd: c, run, turn });
+          // a replay counts nothing again: what came in before the reload came back in turn.cmds / turn.writes (turnOut)
+          if (skip <= 0) { turn.cmds++; if (c.cmd === 'write') turn.writes = (turn.writes || 0) + 1; }
+          put({ cmd: c, run, turn });
         }
       }
     } else {
@@ -728,7 +749,13 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     }
   };
 
-  const kept = () => signal && signal.aborted && (unloading || (turn && turn.keepStream));
+  // The held stream survives when the page itself stopped reading it, however the fetch ended: a reload cancels the
+  // fetch without aborting our controller (base.js marks unloading) and a switched lesson keeps it (turn.keepStream).
+  // It goes when the read reached the end of the stream, or when the learner stopped it.
+  let readOut = false;
+  const kept = () => !readOut && (unloading || !!(turn && turn.keepStream));
+  // the server forgets it: the answer must not name it in a checkpoint again (a replay of it would only 404)
+  const forget = () => { if (turn && turn.stream === stream) turn.stream = null; dropStream(stream.id); };
   let res;
   try {
     res = replay ? await fetch('/api/chat/held/' + encodeURIComponent(stream.id), { signal })
@@ -736,9 +763,9 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
         body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema(), own: turn && turn.ask && !followUp && !continuation ? String(turn.ask) : undefined, hold: stream.id }),
       });
-  } catch (e) { if (!kept()) dropStream(stream.id); throw e; }
+  } catch (e) { if (!kept()) forget(); throw e; }
   if (!res.ok) {
-    dropStream(stream.id);
+    forget();
     const j = await res.json().catch(() => ({}));
     throw Object.assign(new Error((j.error && j.error.message) || res.statusText), { code: (j.error && j.error.code) || 'http_' + res.status });
   }
@@ -797,12 +824,12 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         }
       }
     }
-    if (done) { dlog('stream end', lab(turn), bytes, 'bytes in', ((Date.now() - t0) / 1000).toFixed(1) + 's', 'finish', finish || '-'); if (strays > 3) dlog('dropped', strays, 'plain-text lines in all'); break; }
+    if (done) { readOut = true; dlog('stream end', lab(turn), bytes, 'bytes in', ((Date.now() - t0) / 1000).toFixed(1) + 's', 'finish', finish || '-'); if (strays > 3) dlog('dropped', strays, 'plain-text lines in all'); break; }
   }
   if (partial.trim()) handleLine(partial);
   if (jsonBuf) { const b = jsonBuf; jsonBuf = null; try { handleLine(b); } catch {} }
   if (jsonBuf) { dlog('dropped unparsable line at the end of the answer', jsonBuf.slice(0, 160)); jsonBuf = null; }
-  } finally { if (signal && signal.aborted) { if (beat) clearTimeout(beat.timer); beat = null; if (turn) turn.beat = null; } else flushBeat(); if (!kept()) dropStream(stream.id); }
+  } finally { if (signal && signal.aborted) { if (beat) clearTimeout(beat.timer); beat = null; if (turn) turn.beat = null; } else flushBeat(); if (!kept()) forget(); }
   if (!content.trim()) {
     throw Object.assign(new Error(''), { code: reasoned && finish === 'length' ? 'thinking_budget' : !finish && !ended ? 'cut_off' : 'empty' });
   }

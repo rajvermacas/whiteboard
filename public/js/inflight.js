@@ -30,6 +30,9 @@ function turnOut(t) {
     // what this answer had already said and marked, and the drawings it could not draw: carried so that a replay skips
     // its lines, its plan is marked the same after the reload, and the H-3 repair still runs for it
     todoMarks: t.todoMarks || null, rejected: t.rejected && t.rejected.length ? t.rejected : null, saidKeys: t.saidKeys && t.saidKeys.size ? [...t.saidKeys] : null, lastSay: t.lastSay || '', followUp: !!t.followUp, saidByAnswer: t.saidByAnswer != null ? t.saidByAnswer : null,
+    // the answer's own text and counts, the go-on and how it was asked: a reload then judges and repairs it as the live
+    // page would have (its limits, its short/complete test, the repair's "your answer")
+    answer: String(t.answer || '').slice(-12000), cmds: t.cmds || 0, writes: t.writes || 0, goOn: !!t.goOn, steerAsk: !!t.steerAsk,
     parent: t.parentTurn ? t.parentTurn.key : null, steer: t.steerOf ? t.steerOf.key : null, kind: t.kind || null, tparent: t.parent ? t.parent.key : null, seq: t.seq || 0, askedTab: !!t.askedTab, ownTab: !!t.ownTab, played: !!(t.played || (t.drew && t.drew.size)), got, text: String(t.text || '').slice(-6000), drew: [...(t.drew || [])].slice(-200), depth: t.depth || null };
 }
 function inflightSnapshot() {
@@ -90,7 +93,8 @@ function turnIn(s, msg) {
   return { msg: msg || { role: 'assistant', text: '', drew: [], meta: '', key: s.key }, q: s.q, ask: s.ask || s.q, moment: String(s.moment || ''), tab: tabs.has(s.tab) ? s.tab : TAB_MAIN,
     intro: s.intro || null, aside: !!s.aside, light: !!s.light, steersMain: !!s.steersMain, goalAsk: s.goalAsk || null, goalSteers: Array.isArray(s.goalSteers) ? s.goalSteers : null, todoList: s.todoList === undefined ? undefined : s.todoList, planParts: !!s.planParts, planNow: Array.isArray(s.planNow) ? s.planNow : null, saidLines: Number(s.saidLines) || 0, stats: s.stats && typeof s.stats === 'object' ? s.stats : undefined, returns: !!s.returns, back: s.back || null, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
     key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, steerKey: s.steer || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, heldStream: s.stream && typeof s.stream.id === 'string' ? s.stream : null, savedBeat: Array.isArray(s.beat) ? s.beat : [],
-    todoMarks: s.todoMarks && typeof s.todoMarks === 'object' ? s.todoMarks : null, rejected: Array.isArray(s.rejected) ? s.rejected : null, saidKeys: Array.isArray(s.saidKeys) ? new Set(s.saidKeys) : null, lastSay: typeof s.lastSay === 'string' ? s.lastSay : '', followUp: !!s.followUp, saidByAnswer: typeof s.saidByAnswer === 'number' ? s.saidByAnswer : null };
+    todoMarks: s.todoMarks && typeof s.todoMarks === 'object' ? s.todoMarks : null, rejected: Array.isArray(s.rejected) ? s.rejected : null, saidKeys: Array.isArray(s.saidKeys) ? new Set(s.saidKeys) : null, lastSay: typeof s.lastSay === 'string' ? s.lastSay : '', followUp: !!s.followUp, saidByAnswer: typeof s.saidByAnswer === 'number' ? s.saidByAnswer : null,
+    answer: typeof s.answer === 'string' ? s.answer : '', cmds: Number(s.cmds) || 0, writes: Number(s.writes) || 0, goOn: !!s.goOn, steerAsk: !!s.steerAsk };
 }
 // the saved beat goes after the saved queue: the lines the continuation brings in come after it
 const itemsIn = (t, list) => [...(Array.isArray(list) ? list : []), ...(t.savedBeat || [])].map(x => !x ? null
@@ -174,17 +178,39 @@ async function continueStream(t) {
   if (!t.held) { activeStreams++; t.counted = true; streaming = true; }
   const model = settings.model || (models[0] && models[0].id), eff = currentEffort();
   const opts = { model, effort: eff === 'auto' ? null : eff, run: t.run, turn: t, signal: ac.signal };
-  // the conversation the answer was asked in, for the one request that fixes a drawing it could not draw (H-3)
-  const history = async () => { await loadHistory(); return withTab(t.tab, () => buildMessages((t.moment || '') + t.ask, [], [], null, false, t.aside, [], t.returns)); };
+  // the conversation the answer was asked in, for the one request that fixes a drawing it could not draw (H-3). The
+  // question keeps its framing: a steer stays a steer, an answer that goes back says so
+  const history = async () => { await loadHistory(); return withTab(t.tab, () => buildMessages((t.moment || '') + t.ask, [], [], null, !!t.steerAsk, t.aside, [], t.returns)); };
+  // the rest of the answer is in: judge it exactly as the live page would have (the same go-on, then the same
+  // short/complete test for the plan), and repair its drawings with its whole text, not just a fragment of it
+  const finish = async (conv, answer) => {
+    if (!ac.signal.aborted && !t.goOn && shortOfPlan(t)) {
+      // its lines are already in, so a failed go-on is not "the answer is lost": the plan keeps only what it taught
+      try {
+        const r2 = await goOnOnce(t, typeof conv === 'function' ? await conv() : conv, opts, answer);
+        answer += '\n' + r2.content; t.answer = answer;
+      } catch (e) {
+        if (e.name === 'AbortError' || ac.signal.aborted) return;
+        dlog('reload: the go-on failed', e.code || '', e.message || '');
+      }
+    }
+    if (ac.signal.aborted) return;
+    t.saidByAnswer = t.saidLines || 0;
+    await fixDrawings({ turn: t, answer, messages: conv, opts, signal: ac.signal });   // a function is built only when a repair is due
+    planDone(t, t.run);
+  };
   if (t.heldStream) {   // the server kept the answer going: read it again, taking in only what had not come in yet
     dlog('back: reading the rest of', lab(t), 'from the server ·', t.heldStream.put, 'items came in before');
     try {
       // the same dedupe the held reply had (a follow-up's repeated line is skipped, and counted so this replay skips it)
       const r = await streamAnswer([], { ...opts, model: null, followUp: !!t.followUp, replay: { id: t.heldStream.id, skip: t.heldStream.put } });
-      if (!ac.signal.aborted) await fixDrawings({ turn: t, answer: r.content, messages: history, opts, signal: ac.signal });
-      planDone(t, t.run);
+      // the replay read the stream to its end, so the server has dropped it: the turn must not name it any more (a save
+      // in the window before the repair would bring back an id that only 404s), and the rest comes from here on
+      t.stream = null; t.heldStream = null;
+      const answer = [t.answer, r.content].filter(Boolean).join('\n'); t.answer = answer;
+      await finish(history, answer);
     }
-    catch (e) { if (!ac.signal.aborted) { dlog('back: the rest of', lab(t), 'is lost:', e.code || '', e.message || ''); bubble({ role: 'system', text: `The rest of that answer is lost (${e.message || e.code}). Ask again to hear the end.` }); } }
+    catch (e) { t.heldStream = null; if (!ac.signal.aborted) { dlog('back: the rest of', lab(t), 'is lost:', e.code || '', e.message || ''); bubble({ role: 'system', text: `The rest of that answer is lost (${e.message || e.code}). Ask again to hear the end.` }); } }
     finally { t.heldStream = null; await streamEnded(t); }
     return;
   }
@@ -196,8 +222,8 @@ async function continueStream(t) {
       { role: 'user', content: '[The page was reloaded while you were answering, so your answer above was cut off there. Continue it from exactly where it stopped, in the same JSON Lines format. Do not repeat any line above and do not start over. If it was already complete, reply with just {"ok":true} (or, when your reply must be {"lines":[…]}, {"lines":[{"ok":true}]}).]' });
     // a continuation is a follow-up: a line the answer already said is not said again (turn.saidKeys came back with it)
     const r = await streamAnswer(messages, { ...opts, continuation: true, followUp: true });
-    if (!ac.signal.aborted) await fixDrawings({ turn: t, answer: [sofar, r.content].filter(Boolean).join('\n'), messages, opts, signal: ac.signal });
-    planDone(t, t.run);
+    const answer = [sofar, r.content].filter(Boolean).join('\n'); t.answer = answer;
+    await finish(messages, answer);
   }
   catch (e) { if (!ac.signal.aborted) dlog('reload: could not get the rest of', lab(t), e.code || '', e.message || ''); }
   finally { await streamEnded(t); }

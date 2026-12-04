@@ -63,7 +63,9 @@ function todoProgress(p) {
   for (const n of p.done || []) { const i = todoNum(n, t.items); if (i >= 0 && t.items[i].s !== 'dropped') t.items[i].s = 'done'; }
   if (p.doing != null) {
     const i = todoNum(p.doing, t.items);
-    if (i >= 0 && t.items[i].s !== 'done' && t.items[i].s !== 'dropped') { for (const x of t.items) if (x.s === 'doing') x.s = 'todo'; t.items[i].s = 'doing'; }
+    // reopen: planDone overrules the teacher's own "done" for a part its answer was still short of (a course chapter),
+    // so the course does not go on to the next chapter by itself; the Continue chip offers this one instead
+    if (i >= 0 && t.items[i].s !== 'dropped' && (p.reopen || t.items[i].s !== 'done')) { for (const x of t.items) if (x.s === 'doing') x.s = 'todo'; t.items[i].s = 'doing'; }
   }
   if (!(p.done && p.done.length) && p.doing == null) return;
   dlog('todo:', p.done && p.done.length ? 'done ' + p.done.join(',') : '', p.doing != null ? 'doing ' + p.doing : '');
