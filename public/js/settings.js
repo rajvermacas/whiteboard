@@ -26,7 +26,7 @@ function providerName(id) { const m = modelInfo(id); return m ? (m.providerName 
 // the env var that holds the key for a model (used in error messages)
 function keyNameFor(id) { const s = String(id); return s.startsWith('og:') ? 'OPENGATEWAY_API_KEY' : s.startsWith('or:') ? 'OPENROUTER_API_KEY' : 'OPENCODE_API_KEY'; }
 // header chip: provider · model · reasoning level
-function renderModelLabel() { const e = currentEffort(); $('#modelLabel').textContent = [providerName(settings.model), modelName(settings.model) || '…', EFFORT_LABEL[e] || e].filter(Boolean).join(' · '); renderModelCur(); }
+function renderModelLabel() { const e = currentEffort(); $('#modelLabel').textContent = [providerName(settings.model), modelName(settings.model) || '…', EFFORT_LABEL[e] || e].filter(Boolean).join(' · '); renderModelCur(); renderCtx(); }   // another model: another context size
 function renderEffort() {
   const seg = $('#effortSeg'); seg.textContent = '';
   const ef = effortsOf(settings.model), cur = currentEffort();

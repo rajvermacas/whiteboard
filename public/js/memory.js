@@ -56,7 +56,7 @@ function signalsPrompt() {
 // still sent: the budget is at most half of the model's context, so the rest is room to spare.
 const COMPACT_BUDGET = 80000, COMPACT_AT = 0.85, COMPACT_KEEP = 0.25;   // tokens; start at 85% of it; keep word for word about 25% of what it leaves for the conversation
 const IMAGE_TOKENS = 1600;   // about what one attached picture costs
-let compactBusy = null;
+let compactBusy = null, ctxSize = null;
 const histMsgs = () => chat.filter(m => m.role === 'user' || m.role === 'assistant');
 const liveMsgs = () => chat.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.folded);
 function compactBudget() {
@@ -90,6 +90,7 @@ function threadMsgs() {
 function compactSoon(msgs) {
   if (!lesson || compactBusy) return;
   const budget = compactBudget(), size = msgs ? tokensOf(msgs) : histTokens() + 3000;   // after an answer: the next question and board, about
+  ctxSize = { session: lesson.session, len: histMsgs().length, n: size };   // what the meter shows: the number compared here
   if (size < budget * COMPACT_AT) return;
   const live = liveMsgs(), keepFrom = threadMsgs();
   const room = budget - (size - tokensOf(histOut(buildHist(live))));   // what the conversation may take: the rest is the system prompt, the board and the question
@@ -114,11 +115,28 @@ function compactSoon(msgs) {
       if (!lesson || lesson.session !== L.session || !fold.every(m => chat.includes(m))) { dlog('compaction: dropped, the chat changed while it ran (cleared or another lesson)'); return; }
       lesson.compact = { summary: summary.slice(0, 16000), folded: folded0 + fold.length, at: Date.now() };
       for (const m of fold) m.folded = true;
+      ctxSize = null;   // measured again from the shorter history
+      compactNote(`⟲ The earlier part of the lesson (${fold.length} messages) is now a summary, so the teacher keeps all of it in view: context about ${fmtTok(size)} → ${fmtTok(histTokens() + 3000)} tokens.`);
       saveSoon(); dlog('compaction: done in', Math.round((Date.now() - t0) / 1000) + 's,', summary.length, 'chars of summary; history now about', histTokens(), 'tokens');
     })
-    .catch(e => dlog('compaction failed (tried again after the next answer):', String(e && e.message || e)))
-    .finally(() => { compactBusy = null; });
+    .catch(e => { const why = String(e && e.message || e); dlog('compaction failed (tried again after the next answer):', why); if (lesson && lesson.session === L.session) bubble({ role: 'system', text: `Could not summarise the earlier part of the lesson (${why}). It is tried again after the next answer; until then the whole history is sent.` }); })
+    .finally(() => { compactBusy = null; renderCtx(); });
+  renderCtx();
 }
+// the meter in the chat header: how much history goes with each question, against where it is summarised
+function renderCtx() {
+  const el = document.getElementById('ctxMeter'); if (!el) return;
+  if (!lesson || !histMsgs().length) { el.hidden = true; return; }
+  // the size last measured for the compaction check (the request itself, board and question included), or the same estimate
+  const c = ctxSize && ctxSize.session === lesson.session && ctxSize.len === histMsgs().length ? ctxSize.n : histTokens() + 3000;
+  const at = Math.round(compactBudget() * COMPACT_AT), now = c, p = Math.min(1, now / at);
+  el.hidden = false; el.style.setProperty('--p', (p * 100).toFixed(1) + '%');
+  el.classList.toggle('near', p > 0.8); el.classList.toggle('busy', !!compactBusy);
+  el.textContent = compactBusy ? 'summarising…' : `context ${fmtTok(now)} / ${fmtTok(at)}`;
+  el.title = `About ${now.toLocaleString()} tokens go to the model with each question: the system prompt, the lesson history, the board and the plan (an estimate).${lesson.compact && lesson.compact.summary ? ` ${lesson.compact.folded} earlier messages are in it as a summary.` : ''} At ${at.toLocaleString()} the older part is summarised, keeping the latest messages word for word.`;
+}
+// a note in the chat (kept with it; never sent to the model, which only gets questions and answers)
+const compactNote = text => { const m = { role: 'system', text }; chat.push(m); bubble(m); saveSoon(); };
 const COMPACT_SYSTEM = `You compact the earlier part of an ongoing whiteboard lesson into the summary its teacher reads instead of those messages. The teacher keeps the latest messages, the lesson's to-do list and the board itself, so the summary carries what came before. Write plain text under these headings, in this order:
 1. WHAT THE LEARNER WANTS: their goal for the lesson and any steer that changed how it is taught (slower, an analogy, skip a part), still in force.
 2. TAUGHT SO FAR: each idea explained, in order, one or two lines each, with how far it got (finished, or cut off where).

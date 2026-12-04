@@ -70,7 +70,7 @@ function renderChat() {
     bubble({ role: 'system', text: MCP_MODE ? 'Connected to opencode. Ask your question there: its answer is drawn on this board, and the captions appear here.\nSelect things or sketch with ✏️ Draw; opencode can see both.' : lesson ? `Ask about anything; the teacher answers by drawing on the board.\nAnswers are generated live and can be wrong.` : 'Start a session to begin.' });
   }
   chat.forEach(bubble);
-  renderChips();
+  renderChips(); renderCtx();
 }
 // Suggested prompts are all written by the model for what is on the board right now; none are fixed. After an
 // answer they are the "next" questions it gave; otherwise (a drawing selected, several selected, a sketch of yours,

@@ -431,8 +431,10 @@ async function sendQ(q, opts, opened) {
     // of the main answer is the lesson itself now, so it goes on like a main answer. One still waiting to take over
     // goes on too (another answer taking over meanwhile changed gen, not its place)
     const want = turn.light && !turn.steersMain && turn.depth !== 'deep' && turn.depth !== 'course' ? 0 : (DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.quick).minSays;
-    if ((turn.saidLines || 0) < want && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
-      dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', want + '+): asking it to go on');
+    // only when clearly short (under 3/4 of the plan's lines): one line short of it is a complete answer, and asking
+    // again costs a whole request (the history in again) and a pause before the rest
+    if ((turn.saidLines || 0) < Math.ceil(want * 0.75) && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
+      dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', want + '+, asks again under', Math.ceil(want * 0.75) + '): asking it to go on · finish', r1.finish || '?', '·', r1.content.length, 'chars · ends', JSON.stringify(r1.content.trim().slice(-160)));
       linkStatus = { title: 'Going on' }; showThinking();
       const more = messages.concat(
         { role: 'assistant', content: r1.content.slice(-12000) || '(no answer)' },
@@ -500,11 +502,11 @@ async function sendQ(q, opts, opened) {
       if (turn.topics) { am.topics = turn.topics; renderTopics(turn.el, am); }
       if (turn.depth) am.depth = turn.depth;
       const st = turn.stats, speed = st && st.ms > 0 && st.tok > 0 ? `${st.est ? '≈' : ''}${Math.round(st.tok / (st.ms / 1000))} tok/s` : '';
-      am.meta = `${modelApplied || model || 'model'}${effort ? ' · ' + effort : ''} · ${Math.round((Date.now() - t0) / 1000)}s${speed ? ' · ' + speed : ''}${tokMeta(st)}`;
+      am.meta = `${modelApplied || model || 'model'}${effort ? ' · ' + effort : ''} · ${Math.round((tEnd - t0) / 1000)}s${speed ? ' · ' + speed : ''}${tokMeta(st)}`;   // how long the answer took to arrive (the line is finalised only once nothing plays)
       const meta = turn.el.querySelector('.meta'); if (meta) meta.textContent = am.meta;
       if (final && turn.thinking && !failed) { body.classList.remove('thinking'); body.textContent = am.drew.length ? '(drew on the board)' : '(no answer)'; turn.thinking = false; }
       renderChips(); saveSoon();
-      if (final) compactSoon();   // the answer is in the chat in full now: near the limit, the older part is summarised in the background
+      if (final) { compactSoon(); renderCtx(); }   // the answer is in the chat in full now: near the limit, the older part is summarised in the background
     };
     const tEnd = Date.now();
     // an answer set aside (paused + a question) is finalized only once it is continued or dropped
@@ -754,5 +756,5 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
     dlog('nothing usable in the answer:', content.length, 'chars, starts', JSON.stringify(content.trim().slice(0, 300)));
     throw Object.assign(new Error(content.trim().slice(0, 120)), { code: 'no_lines' });
   }
-  return { content, model: modelApplied };
+  return { content, model: modelApplied, finish };
 }
