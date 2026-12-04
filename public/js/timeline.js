@@ -419,7 +419,8 @@ function resetBoard() {
 }
 // nothing of the lesson left: no answer playing, steps, timeline, question tree, look-back, board or chat (the caller sets `lesson`)
 function clearLesson() {
-  planCancel(); stopAll();   // nothing of this lesson goes on by itself in the next one liveTurn = null; if (scrub) exitScrub(); resetTabs(); resetBoard(); resetTree(); chat = []; steps = []; updateTimeline(); clearAttachments();
+  planCancel(); stopAll();   // nothing of this lesson goes on by itself in the next one
+  liveTurn = null; if (scrub) exitScrub(); resetTabs(); resetBoard(); resetTree(); chat = []; steps = []; updateTimeline(); clearAttachments();
   clearTimeout(suggestTimer); if (suggestAbort) suggestAbort.abort();   // resetBoard re-rendered the chips: no suggestions for what was cleared
   clearTimeout(bannerTimer); $('#backBanner').hidden = true; $('#tlLabel').textContent = '';
 }

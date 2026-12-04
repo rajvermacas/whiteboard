@@ -16,8 +16,9 @@
 // lesson.planAuto: { list, n, s } — the list id, task number and its state when the plan last asked for it by itself.
 let planFor = null, planTimer = null;   // planFor: the session whose plan is to go on
 let planSkip = false;   // stopAll(dropPark) ran (■ stop, clear chat, another session): the answer that was cut ends without going on; asking anything clears it
-const PLAN_Q = /^Continue the (lesson: teach task \d+ of the plan|course with chapter \d+):/;   // the plan's own question (planNextQ), also from the Continue chip
-function planCancel() { clearTimeout(planTimer); planTimer = null; planFor = null; planSkip = true; }
+const PLAN_Q = /^Continue the (lesson: teach task \d+ of the plan,|course with chapter \d+:)/;   // the plan's own question (planNextQ), also from the Continue chip
+// planSkip only when an answer is being cut: with nothing playing, the next queue end (a restored answer) is a real one
+function planCancel() { clearTimeout(planTimer); planTimer = null; planFor = null; planSkip = queueRunning; }
 const PLAN_WAIT_MS = 1500, PLAN_RETRY_MS = 3000;
 // The message that asks for the next task, the same for the Continue chip and for the plan going on by itself. It is
 // fixed English; the system prompt (LANGUAGE) has the teacher answer it in the language of the learner's own last question

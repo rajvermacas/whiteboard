@@ -32,7 +32,7 @@ function todoPlan(turn, op) {
   if (turn && turn.todoList !== undefined && turn.todoList !== (t && t.id || null)) { dlog('todo: ignored, its list was replaced:', JSON.stringify(op).slice(0, 120)); return null; }
   // a list from a plan's parts is replaced only by another plan: not by a "new" line of the answer that made it, nor,
   // while a course has chapters left, by any answer's own list
-  if (op.new && !op.parts && ((turn && turn.planParts) || (t && t.course && todoNext()))) { dlog('todo: "new" ignored, the list is a plan\'s parts'); op = { doing: op.doing, done: op.done }; }   // its tasks would repeat the plan's parts
+  if (op.new && !op.parts && ((turn && (turn.planParts || (turn.planAsk && t && todoNext()))) || (t && t.course && todoNext()))) { dlog('todo: "new" ignored, the list is a plan\'s parts'); op = { doing: op.doing, done: op.done }; }   // its tasks would repeat the plan's parts
   if (full && (op.new || !t) && (op.goal || op.add)) {
     t = lesson.todo = { goal: clip(str(op.goal, 300).trim(), 140), items: [], id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), by: turn && turn.key || null };   // id: marks queued for an older list are not applied to this one
     dlog('todo: new list ·', JSON.stringify(t.goal));
