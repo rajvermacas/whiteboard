@@ -4,42 +4,48 @@
 //    structured summary (the way Claude Code compacts a long session), and the conversation goes on after it
 
 // ---------------------------------------------------------------- the lesson's plan goes on by itself
-// Its tasks are the lesson's to-do list (a course's chapters are tasks too: applyPlan). Once an answer has played to its
-// end and a task is still unfinished (todo or doing), the next one is asked for, unless the learner is doing something
-// else (a question waiting or set aside, paused, looking back, dictating, drawing, another answer running, a replay).
-// ■ stop halts it (planHalted); the Continue chip still works any time, and a task left "doing" by a short answer is
-// asked for again.
-// A continuation that moves nothing forward (not one task finished since the question was asked) is not asked again:
-// the plan stops with one note in the chat, and that task (autoStalled) is only ever asked for by the Continue chip.
-// lesson.planAuto: the done count when the last automatic question was asked, to see whether it moved anything.
-let planHalted = false;   // ■ stop pressed, an answer of the plan failed, or it could not go on: nothing starts by itself until the learner asks (chat.js ask)
+// Its tasks are the lesson's to-do list (a course's chapters are tasks too: applyPlan). Once an answer of a lesson has
+// played to its end (runQueue) and a task is still unfinished (todo or doing), the next one is asked for. While the
+// learner is doing something (a question waiting or set aside, paused, looking back, dictating, drawing, a line still
+// typing or a popup reading aloud) it waits and looks again every few seconds, so a pause or a look-back only delays it.
+// It only goes on with the lesson whose answer ended (planFor): opening another session never starts that one.
+// ■ stop halts it for the lesson (lesson.planHalted, saved with it) until the learner asks something; the Continue chip
+// works any time. A continuation that did not move the task it asked for (still todo, or still doing after being asked
+// while doing) is not asked again: the plan stops with one note in the chat, and that task (autoStalled) is only ever
+// asked for by the Continue chip. A list the answer replaced (a new plan) counts as moving on.
+// lesson.planAuto: { list, n, s } — the list id, task number and its state when the plan last asked for it by itself.
+let planFor = null, planTimer = null;   // planFor: the session whose plan is to go on
+const PLAN_WAIT_MS = 1500, PLAN_RETRY_MS = 3000;
 // The message that asks for the next task, the same for the Continue chip and for the plan going on by itself. It is
 // fixed English; the system prompt (LANGUAGE) has the teacher answer it in the language of the learner's own last question
 const planNextQ = nx => lesson.todo && lesson.todo.course ? `Continue the course with chapter ${nx.n}: ${nx.task}.` : `Continue the lesson: teach task ${nx.n} of the plan, ${nx.task}.`;
-const planBusy = () => queueRunning || streamingLive() || pendingHeld.size || parked || isPaused() || scrub || replaying || micBusy() || penMode || sendsPending;
-async function planGoesOn() {
-  if (planHalted || planBusy() || !lesson) return;
+const planBusy = () => liveWorking() || pendingHeld.size || parked || isPaused() || scrub || micBusy() || penMode || sendsPending;
+// an answer of this lesson has played to its end: its plan goes on (if anything is left) once the learner is free
+function planSoon(ms = PLAN_WAIT_MS) {
+  if (!lesson || lesson.planHalted) return;
+  planFor = lesson.session;
+  clearTimeout(planTimer); planTimer = setTimeout(planGoesOn, ms);
+}
+function planGoesOn() {
+  planTimer = null;
+  if (!lesson || lesson.session !== planFor || lesson.planHalted) { planFor = null; return; }   // another session is open, or ■ stop
   const t = lesson.todo, nx = todoNext(), auto = lesson.planAuto;
-  if (!t || !nx) { if (auto) { lesson.planAuto = null; saveSoon(); } return; }   // nothing left: the plan is done
-  // this task was asked for once by the plan and nothing moved forward: never by itself again (the Continue chip teaches it)
-  if (t.items[nx.n - 1].autoStalled) return;
-  const done = t.items.filter(x => x.s === 'done').length;
-  // not one task has been finished since the last automatic question: asking again would only repeat it. Stop (until
-  // the learner asks something) and say why, once — whether the same task stayed where it was or the answer replanned
-  // the list without finishing anything
-  if (auto && auto.done >= done) {
-    lesson.planAuto = null;
-    planHalted = true;   // no task starts by itself again until the learner asks something (chat.js ask lifts it)
-    t.items[nx.n - 1].autoStalled = true;   // this task is never asked for by the plan again (one retry without progress)
-    const why = t.items[nx.n - 1].s === 'doing' ? 'still being taught' : 'still to teach';
-    dlog('plan: no progress after the automatic continuation for', nx.n, '· stopping');
-    chatNote(`The plan could not go on: the lesson asked itself to teach ${t.course ? 'chapter' : 'part'} ${nx.n} (“${nx.task}”), and the answer that came back left it ${why}, with no task finished. It will not ask again; press Continue when you want that task taught.`);
-    saveSoon();
-    return;
+  if (!t || !nx) { planFor = null; if (auto) { lesson.planAuto = null; saveSoon(); } return; }   // nothing left: the plan is done
+  if (planBusy()) { planTimer = setTimeout(planGoesOn, PLAN_RETRY_MS); return; }   // the learner is busy: look again soon
+  planFor = null;
+  // the task the plan asked for last time, judged on the same list: did it move? (done, dropped, or todo → doing)
+  const asked = auto && auto.list === (t.id || null) ? t.items[auto.n - 1] : null;
+  if (asked && asked.s === auto.s) {
+    lesson.planAuto = null; lesson.planHalted = true;   // nothing starts by itself until the learner asks (chat.js ask)
+    asked.autoStalled = true;   // never asked for by the plan again
+    dlog('plan: no progress after the automatic continuation for', auto.n, '· stopping');
+    chatNote(`The plan could not go on: the lesson asked itself to teach ${t.course ? 'chapter' : 'part'} ${auto.n} (“${asked.task}”), and the answer that came back left it ${asked.s === 'doing' ? 'still being taught' : 'still to teach'}. It will not ask again; press Continue when you want that task taught.`);
+    saveSoon(); return;
   }
+  if (t.items[nx.n - 1].autoStalled) return;   // asked for once without progress: only the Continue chip teaches it
   dlog('plan: going on by itself with', t.course ? 'chapter' : 'part', nx.n, 'of', t.items.length);
-  ask(planNextQ(nx));   // ask() clears any record of a plan question, so it is set here, right after
-  lesson.planAuto = { n: nx.n, done, at: Date.now() };
+  ask(planNextQ(nx), 'fork', { plan: true });   // ask() clears the record of a plan question, so it is set right after
+  lesson.planAuto = { list: t.id || null, n: nx.n, s: t.items[nx.n - 1].s };
   saveSoon();
 }
 
@@ -88,7 +94,7 @@ const liveMsgs = () => chat.filter(m => (m.role === 'user' || m.role === 'assist
 function compactBudget() {
   const id = settings.model || (models[0] && models[0].id), m = models.find(x => x.id === id);   // the model sendQ uses
   if (!m || !m.context) { dlog('compaction: context size of', id, 'not reported; budget', COMPACT_BUDGET); return COMPACT_BUDGET; }
-  return Math.min(COMPACT_BUDGET, m.context);   // a model with a smaller window is never sent more than it holds
+  return Math.min(COMPACT_BUDGET, Math.floor(m.context / 2));   // at most half its window: the rest is room for the board, the answer and its follow-ups
 }
 // tokens of a request, roughly: about 3.5 characters a token in Latin script, a token a character in others (Devanagari,
 // Chinese, …), so a lesson in Hindi is not undercounted (the provider's real count is logged with each answer)

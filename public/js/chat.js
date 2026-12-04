@@ -267,7 +267,7 @@ function updateSendBtn() {
   tip(sendBtn, teaching || (p && !scrub) ? 'Send as a side question (↵)' : 'Send (↵)');
   if (!(inkSinceAsk.size && !penMode)) input.placeholder = askPlaceholder();
 }
-$('#stopBtn').onclick = () => { dlog('user: ■ stop'); planHalted = true; stopAll(true, 'stop button'); };
+$('#stopBtn').onclick = () => { dlog('user: ■ stop'); if (lesson) lesson.planHalted = true; stopAll(true, 'stop button'); };
 // icon buttons: the label shows on hover (and is what screen readers read)
 function tip(el, text) { if (el.dataset.tip !== text) { el.dataset.tip = text; el.setAttribute('aria-label', text); el.removeAttribute('title'); } }
 tip($('#stopBtn'), 'Stop');
@@ -285,7 +285,6 @@ function setPaused(on) {
   if (on && pausedAt == null) { pausedAt = performance.now(); Voice.pause(); dlog('paused'); }
   else if (!on && pausedAt != null) {
     pausedTotal += performance.now() - pausedAt; pausedAt = null; Voice.resume(); pauseWaiters.splice(0).forEach(f => f()); dlog('resumed');
-    setTimeout(planGoesOn, 1500);   // paused when an answer ended: the plan goes on once ▶ is pressed (it checks it is idle)
   }
   document.body.classList.toggle('paused', isPaused());
   updateSendBtn();
@@ -743,8 +742,7 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
-  planHalted = false;   // asking anything (or the plan going on by itself) lifts a ■ stop
-  if (lesson) lesson.planAuto = null;   // the learner stepped in: the plan's own question (if any) was answered over
+  if (lesson) { lesson.planHalted = false; lesson.planAuto = null; }   // asking anything lifts a ■ stop; the plan's own question (if any) was answered over
   // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
   // left waiting for it (a waiting answer holds off while the pen is on)
   if (penMode) { dlog('user: asks with the pen on → pen down'); setPen(false); }

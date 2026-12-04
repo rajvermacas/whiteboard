@@ -133,7 +133,7 @@ async function runQueue() {
   }
   queueRunning = false; currentItem = null; updateSendBtn(); renderResumeBar();
   // every plan goes on by itself once its answer has played to the end (a course's chapter too)
-  const g = gen; setTimeout(() => { if (gen === g) planGoesOn(); }, 1500);   // ■ stop (gen++) in between: no continuation
+  planSoon();   // the lesson's plan goes on once the learner is free (memory.js); ■ stop halts it
 }
 
 // ======================================================================
@@ -359,7 +359,7 @@ async function sendQ(q, opts, opened) {
   if (image) { const im = document.createElement('img'); im.src = image; im.className = 'thumb'; im.alt = 'your sketch'; ub.appendChild(im); }
   const am = { role: 'assistant', text: '', drew: [], meta: '', ...tabTag };
   if (!held) chat.push(am);
-  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, got: [] };
+  const turn = { msg: am, q: opts.topic || q, from: held ? null : askedIn, text: '', drew: new Set(), el: bubble(am), thinking: true, cmds: 0, key: 't' + Date.now().toString(36), tab: tabId, ask: q, moment: opts.moment || '', askCtx: { at: opts.at || null, earlier: opts.earlier || [] }, aside: !!opts.aside, returns, light: !!(opts.aside || opts.side || opts.steer), intro: opts.intro || null, planAsk: !!opts.plan, got: [] };
   turn.userEl = ub; turn.userMsg = userMsg; turn.ownTab = !!into;
   turn.steerAsk = !!opts.steer;   // a repair after a reload frames its question the same way this one was asked
   // a steer of an answer that nothing goes back to afterwards (not a side answer or a drill) is the lesson itself now
@@ -443,7 +443,7 @@ async function sendQ(q, opts, opened) {
     await readLinksFirst(q, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal);
     // could the web help? the server decides (leaning to yes) and searches; the answer then gets the results
     // (not for opening up a drawing: that is about the board, and it must start as fast as possible)
-    const drill = /^what is inside /.test(turn.q || '');   // opening up a drawing: already on its own tab, and it must start fast
+    const drill = /^what is inside /.test(turn.q || '') || turn.planAsk;   // opening up a drawing (already on its own tab, it must start fast), or the plan going on (no search, no new tab)
     const pre = drill ? { searched: false, agent: null } : await searchFirst(messages, model, ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, q, turn, effort);
     if (pre.agent) await agentFirst(messages, q, pre.agent.model, pre.agent.effort, pre.agent.mode || '', ub, s => { linkStatus = s; showThinking(); }, myAbort.signal, turn.askedTab && tabs.has(turn.tab) ? tabs.get(turn.tab).parent : turn.tab,
       () => { if (pendingHeld.has(turn)) cancelHeld(turn); else { dlog('user: stopped', lab(turn), 'while its agent worked'); myAbort.abort(); } }, turn.askCtx);
@@ -542,7 +542,7 @@ async function sendQ(q, opts, opened) {
     streaming = activeStreams > 0; turn.streamDone = true;
     if (turn.held) { if (failed || !turn.held.length) dropHeld(turn, failed ? 'failed' : 'the answer had nothing to say or draw'); else requestRelease(turn); }
     if (failed) dropOwnTab(turn);   // stopped or failed before drawing: the tab opened for it goes
-    if (failed && !myAbort.signal.aborted && turn.planNow && lesson && lesson.todo) { planHalted = true; dlog('plan: an answer of it failed, the next task waits for the learner'); }   // the chip still offers it
+    if (failed && !myAbort.signal.aborted && turn.planNow && lesson && lesson.todo) { lesson.planHalted = true; dlog('plan: an answer of it failed, the next task waits for the learner'); }   // the chip still offers it
     if (abortCtl === myAbort) abortCtl = null;
     updateSendBtn();
     const finalize = (final) => {
