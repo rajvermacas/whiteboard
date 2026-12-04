@@ -1,8 +1,8 @@
 // Boardy — a lesson answer's stream kept on the server. The browser names each answer stream (hold: <id>); the model
 // goes on answering when the browser stops reading (another lesson was opened, the page reloaded), and everything it
 // sent is kept, so the browser can read the whole stream again later (GET /api/chat/held/<id>) and pick up straight
-// away instead of asking the model again. Stop (DELETE) ends it. Finished streams are kept for HOLD_MS, at most
-// MAX_HELD streams; an unknown or expired id is a 404.
+// away instead of asking the model again. Stop (DELETE) ends it. Every hold goes after HOLD_MS (2 h from its start
+// while it is still running, from its end once finished), at most MAX_HELD streams; an unknown or expired id is a 404.
 'use strict';
 const HOLD_MS = 2 * 60 * 60 * 1000, MAX_HELD = 40, MAX_BYTES = 8_000_000;
 const held = new Map();   // id → { headers (null until the model starts answering), fail, chunks, bytes, done, at, ac, readers:Set<res> }
@@ -11,7 +11,9 @@ const validId = id => typeof id === 'string' && ID.test(id);
 
 function sweep() {
   const now = Date.now();
-  for (const [id, h] of held) if (h.done && now - h.at > HOLD_MS) held.delete(id);
+  // a hold nobody read again is dropped after HOLD_MS, running or finished: a leak (a reload whose new page took the
+  // continuation path, a lesson never reopened) is bounded in time whatever it holds, not only in number
+  for (const [id, h] of held) if (now - h.at > HOLD_MS) { h.ac.abort(); end(h); held.delete(id); }
   while (held.size > MAX_HELD) {   // the oldest finished one goes first, then the oldest of all
     const old = [...held].find(([, h]) => h.done) || [...held][0];
     old[1].ac.abort(); end(old[1]); held.delete(old[0]);

@@ -26,13 +26,14 @@ const beatOut = (t, got) => {
 };
 function turnOut(t) {
   const done = t.streamDone || t.answered, got = done ? [] : lastLines(t.got, 12000);
-  return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), moment: t.moment || '', tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, light: !!t.light, steersMain: !!t.steersMain, goalAsk: t.goalAsk || null, goalSteers: t.goalSteers || null, todoList: t.todoList === undefined ? undefined : t.todoList, planParts: !!t.planParts, planNow: t.planNow || null, saidLines: t.saidLines || 0, stats: t.stats || null, returns: !!t.returns, back: t.back || null, streamDone: !!(t.streamDone || t.answered), stream: done || !t.stream ? null : { id: t.stream.id, put: t.stream.put },
+  return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), moment: t.moment || '', tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, light: !!t.light, steersMain: !!t.steersMain, goalAsk: t.goalAsk || null, goalSteers: t.goalSteers || null, todoList: t.todoList === undefined ? undefined : t.todoList, planParts: !!t.planParts, planNow: t.planNow || null, saidLines: t.saidLines || 0, stats: t.stats || null, returns: !!t.returns, back: t.back || null, streamDone: !!(t.streamDone || t.answered), stream: done || !t.stream ? null : { id: t.stream.id, put: t.stream.put, taken: t.stream.taken || '' },
     // what this answer had already said and marked, and the drawings it could not draw: carried so that a replay skips
     // its lines, its plan is marked the same after the reload, and the H-3 repair still runs for it
     todoMarks: t.todoMarks || null, rejected: t.rejected && t.rejected.length ? t.rejected : null, saidKeys: t.saidKeys && t.saidKeys.size ? [...t.saidKeys] : null, lastSay: t.lastSay || '', followUp: !!t.followUp, saidByAnswer: t.saidByAnswer != null ? t.saidByAnswer : null,
     // the answer's own text and counts, the go-on and how it was asked: a reload then judges and repairs it as the live
-    // page would have (its limits, its short/complete test, the repair's "your answer")
-    answer: String(t.answer || '').slice(-12000), cmds: t.cmds || 0, writes: t.writes || 0, goOn: !!t.goOn, steerAsk: !!t.steerAsk,
+    // page would have (its limits, its short/complete test, the repair's "your answer"). The text is a shorter tail than
+    // the repair's 12k on purpose: with got and text it must keep the closing checkpoint under the browser's beacon quota
+    answer: String(t.answer || '').slice(-6000), cmds: t.cmds || 0, writes: t.writes || 0, extraCmds: t.extraCmds || 0, extraWrites: t.extraWrites || 0, goOn: !!t.goOn, steerAsk: !!t.steerAsk,
     parent: t.parentTurn ? t.parentTurn.key : null, steer: t.steerOf ? t.steerOf.key : null, kind: t.kind || null, tparent: t.parent ? t.parent.key : null, seq: t.seq || 0, askedTab: !!t.askedTab, ownTab: !!t.ownTab, played: !!(t.played || (t.drew && t.drew.size)), got, text: String(t.text || '').slice(-6000), drew: [...(t.drew || [])].slice(-200), depth: t.depth || null };
 }
 function inflightSnapshot() {
@@ -91,10 +92,10 @@ function inflightDrop(session) {
 function turnIn(s, msg) {
   if (msg && s.text && s.text.trim().length > String(msg.text || '').length) msg.text = s.text.trim();
   return { msg: msg || { role: 'assistant', text: '', drew: [], meta: '', key: s.key }, q: s.q, ask: s.ask || s.q, moment: String(s.moment || ''), tab: tabs.has(s.tab) ? s.tab : TAB_MAIN,
-    intro: s.intro || null, aside: !!s.aside, light: !!s.light, steersMain: !!s.steersMain, goalAsk: s.goalAsk || null, goalSteers: Array.isArray(s.goalSteers) ? s.goalSteers : null, todoList: s.todoList === undefined ? undefined : s.todoList, planParts: !!s.planParts, planNow: Array.isArray(s.planNow) ? s.planNow : null, saidLines: Number(s.saidLines) || 0, stats: s.stats && typeof s.stats === 'object' ? s.stats : undefined, returns: !!s.returns, back: s.back || null, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, cmds: 0, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
+    intro: s.intro || null, aside: !!s.aside, light: !!s.light, steersMain: !!s.steersMain, goalAsk: s.goalAsk || null, goalSteers: Array.isArray(s.goalSteers) ? s.goalSteers : null, todoList: s.todoList === undefined ? undefined : s.todoList, planParts: !!s.planParts, planNow: Array.isArray(s.planNow) ? s.planNow : null, saidLines: Number(s.saidLines) || 0, stats: s.stats && typeof s.stats === 'object' ? s.stats : undefined, returns: !!s.returns, back: s.back || null, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
     key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, steerKey: s.steer || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, heldStream: s.stream && typeof s.stream.id === 'string' ? s.stream : null, savedBeat: Array.isArray(s.beat) ? s.beat : [],
     todoMarks: s.todoMarks && typeof s.todoMarks === 'object' ? s.todoMarks : null, rejected: Array.isArray(s.rejected) ? s.rejected : null, saidKeys: Array.isArray(s.saidKeys) ? new Set(s.saidKeys) : null, lastSay: typeof s.lastSay === 'string' ? s.lastSay : '', followUp: !!s.followUp, saidByAnswer: typeof s.saidByAnswer === 'number' ? s.saidByAnswer : null,
-    answer: typeof s.answer === 'string' ? s.answer : '', cmds: Number(s.cmds) || 0, writes: Number(s.writes) || 0, goOn: !!s.goOn, steerAsk: !!s.steerAsk };
+    answer: typeof s.answer === 'string' ? s.answer : '', cmds: Number(s.cmds) || 0, writes: Number(s.writes) || 0, extraCmds: Number(s.extraCmds) || 0, extraWrites: Number(s.extraWrites) || 0, goOn: !!s.goOn, steerAsk: !!s.steerAsk };
 }
 // the saved beat goes after the saved queue: the lines the continuation brings in come after it
 const itemsIn = (t, list) => [...(Array.isArray(list) ? list : []), ...(t.savedBeat || [])].map(x => !x ? null
@@ -195,15 +196,19 @@ async function continueStream(t) {
       }
     }
     if (ac.signal.aborted) return;
-    t.saidByAnswer = t.saidLines || 0;
+    // only when the live page did not already decide: a caption added by the forced drawing reply must not make a
+    // still-short answer look complete (the live page set it before asking for the drawing)
+    if (t.saidByAnswer == null) t.saidByAnswer = t.saidLines || 0;
     await fixDrawings({ turn: t, answer, messages: conv, opts, signal: ac.signal });   // a function is built only when a repair is due
-    planDone(t, t.run);
+    // ■ during the repair: the queue was wiped, so the answer's lines are not all played and the plan is not finished
+    if (!ac.signal.aborted) planDone(t, t.run);
   };
   if (t.heldStream) {   // the server kept the answer going: read it again, taking in only what had not come in yet
     dlog('back: reading the rest of', lab(t), 'from the server ·', t.heldStream.put, 'items came in before');
     try {
-      // the same dedupe the held reply had (a follow-up's repeated line is skipped, and counted so this replay skips it)
-      const r = await streamAnswer([], { ...opts, model: null, followUp: !!t.followUp, replay: { id: t.heldStream.id, skip: t.heldStream.put } });
+      // the same dedupe the held reply had (a follow-up's repeated line is skipped, and counted so this replay skips
+      // it), the same item decisions and the repair's extra allowance (a rejected drawing's fix gets its commands)
+      const r = await streamAnswer([], { ...opts, model: null, followUp: !!t.followUp, extraCmds: t.extraCmds || 0, extraWrites: t.extraWrites || 0, replay: { id: t.heldStream.id, skip: t.heldStream.put, taken: t.heldStream.taken || '' } });
       // the replay read the stream to its end, so the server has dropped it: the turn must not name it any more (a save
       // in the window before the repair would bring back an id that only 404s), and the rest comes from here on
       t.stream = null; t.heldStream = null;

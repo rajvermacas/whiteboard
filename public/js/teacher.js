@@ -15,6 +15,13 @@ let currentItem = null, lastSay = null;
 // would be shown in the chat and read aloud as a short noise
 // the server stops a held answer stream and forgets it (it was read to the end, or is not wanted any more)
 const dropStream = id => { fetch('/api/chat/held/' + encodeURIComponent(id), { method: 'DELETE', keepalive: true }).catch(() => {}); };
+// streams kept only because the page was leaving (kept(): unloading). If the page stays after all (a bfcache round
+// trip, a cancelled navigation), base.js calls this: they are cut, so no held answer outlives the page that wanted it
+const unloadKept = new Map();   // stream id → its turn, to take the id out of what the next checkpoint would name
+const dropUnloadKept = () => {
+  for (const [id, t] of unloadKept) { if (t && t.stream && t.stream.id === id) t.stream = null; dropStream(id); }
+  unloadKept.clear();
+};
 // the newest whole sentence of the model's reasoning, cleaned of markdown, as a short glimpse of what it is weighing
 function thoughtGlimpse(text) {
   const done = text.slice(0, Math.max(text.lastIndexOf('. '), text.lastIndexOf('.\n'), text.lastIndexOf('? '), text.lastIndexOf('! ')) + 1);
@@ -627,11 +634,16 @@ function itemReader(onItem) {
 // continuation: the rest of an answer cut off by a reload (inflight.js); there {"ok":true} means it was already complete
 // The stream is held on the server under its own id (heldstreams.js): when the browser stops reading because another
 // lesson was opened or the page reloads (turn.keepStream / unloading), the model answers on and the browser reads it all
-// again later with replay: { id, skip } (skip: the items it had already taken in). Ended any other way, it is dropped.
+// again later with replay: { id, skip, taken } (skip: the items it had already taken in; taken: what it did with each
+// command). Ended any other way, it is dropped.
 async function streamAnswer(messages, { model, effort, run, turn, signal, onReasoning, onContent, search = false, followUp = false, continuation = false, replay = null, extraCmds = 0, extraWrites = 0 }) {
   // put: the items taken in so far, counting those before a replay (so leaving again mid-replay saves the right place)
-  const stream = { id: replay ? replay.id : uuid(), put: replay ? replay.skip : 0 }; let skip = replay ? replay.skip : 0;
-  if (turn) { turn.stream = stream; turn.followUp = followUp; }   // followUp saved: a reload replays with the same dedupe
+  // taken: one char per command of this stream ('1' put, '0' rejected or over a limit): a replay must consume the same
+  // put slots, and the limits restored at the checkpoint (the counts as they ended) cannot re-judge the items before it
+  const stream = { id: replay ? replay.id : uuid(), put: replay ? replay.skip : 0, taken: replay ? replay.taken || '' : '' }; let skip = replay ? replay.skip : 0;
+  // followUp and the repair's allowance saved with the turn: a reload replays with the same dedupe and the same extra
+  // commands/writes; the stream id only once its headers came (a request that failed before them has nothing to replay)
+  if (turn) { turn.followUp = followUp; turn.extraCmds = extraCmds; turn.extraWrites = extraWrites; }
   let content = '', partial = '', jsonBuf = null, strays = 0, used = 0, proseNoted = false, modelApplied = null, finish = null, ended = false, reasoned = 0;
   let usage = null, firstT = 0;   // the provider's token count (last chunk) and when the reply started arriving
   // brace depth outside strings: >0 means the JSON object continues on the next line
@@ -672,6 +684,10 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
   const keepLine = l => { if (!turn || !turn.got || skip > 0) return;   // a replay: the lines before were kept the first time
     turn.got.push(l); if (turn.got.length > INFLIGHT_LINES) turn.got.splice(0, turn.got.length - INFLIGHT_LINES); };
   let repeating = false;   // the follow-up's line just read repeats one already said
+  let cmdSeen = 0;   // commands read from this stream, in order: stream.taken's chars line up with them
+  // the first time, record what each command got ('1' put, '0' rejected or over a limit); a replay reads its saved
+  // decisions and only extends the record for what is new (cmdSeen - 1: this item's place in the stream)
+  const mark = ok => { if (stream.taken.length === cmdSeen - 1) stream.taken += ok ? '1' : '0'; };
   const handleLine = rawLine => {
     let line = rawLine.trim();
     if (!line || /^```/.test(line)) return;
@@ -716,8 +732,13 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
           else { said.add(k); turn.lastSay = t; put({ say: t, turn, run, voice: Voice.enabled() ? Voice.prepare(t) : null }); }
         }
         if (it.cmd || it.type || it.op) {
+          const at = cmdSeen++, taken = skip > 0 && stream.taken[at];
+          // a replay: the live page already settled this command (put it, rejected it, or dropped it over a limit), so
+          // consume exactly its put slot and move on. The limits restored at the checkpoint are the answer's final
+          // counts, not the counts before each of these items: re-judging them would desynchronise skip from stream.put
+          if (taken) { if (taken === '1') put(null, true); continue; }
           // a fix reply (H-3) may send again as many commands, and as many writes, as were rejected: over the answer's limits
-          if (turn.cmds >= limitsOf(turn).cmds + extraCmds) { dlog('over the per-answer command limit, skipped', it.cmd); continue; }
+          if (turn.cmds >= limitsOf(turn).cmds + extraCmds) { dlog('over the per-answer command limit, skipped', it.cmd); mark(false); continue; }
           const c = normalize(it);
           if (!c) {   // kept with the reason: the teacher is asked to send it again, fixed, once the reply is in (sendQ)
             const why = normalizeWhy || `"${str(it.cmd || it.type || it.op, 40)}" is not a drawing command, or its fields do not fit it`;
@@ -726,15 +747,15 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
             const list = turn.rejected || (turn.rejected = []);   // a replay reads the same item again: not twice in the list
             const kind = String(it.cmd || it.type || it.op).toLowerCase();
             if (!list.some(x => x.raw === raw)) list.push({ why, raw, write: (ALIASES[kind] || kind) === 'write' });   // a rejected write gets a write allowed again in the repair
+            mark(false);
             continue;
           }
           // the write limit too, extraWrites included: one dropped here never reaches the rejection list, so its drawing
           // would be silently missing (the case extraCmds was added for)
-          if (c.cmd === 'write' && (turn.writes || 0) >= limitsOf(turn).writes + extraWrites) { dlog('too much writing: skipped', c.text); continue; }
+          if (c.cmd === 'write' && (turn.writes || 0) >= limitsOf(turn).writes + extraWrites) { dlog('too much writing: skipped', c.text); mark(false); continue; }
           if (PICTURE.has(c.cmd)) turn.pics = (turn.pics || 0) + 1;
-          // a replay counts nothing again: what came in before the reload came back in turn.cmds / turn.writes (turnOut)
-          if (skip <= 0) { turn.cmds++; if (c.cmd === 'write') turn.writes = (turn.writes || 0) + 1; }
-          put({ cmd: c, run, turn });
+          turn.cmds++; if (c.cmd === 'write') turn.writes = (turn.writes || 0) + 1;
+          mark(true); put({ cmd: c, run, turn });
         }
       }
     } else {
@@ -751,9 +772,14 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
 
   // The held stream survives when the page itself stopped reading it, however the fetch ended: a reload cancels the
   // fetch without aborting our controller (base.js marks unloading) and a switched lesson keeps it (turn.keepStream).
-  // It goes when the read reached the end of the stream, or when the learner stopped it.
+  // It goes when the read reached the end of the stream, or when the learner stopped it. One kept only because the page
+  // was leaving is deleted again if the page stays (base.js unloadEnd): no page would ever read it.
   let readOut = false;
-  const kept = () => !readOut && (unloading || !!(turn && turn.keepStream));
+  const kept = () => {
+    if (readOut) return false;
+    if (unloading) { unloadKept.set(stream.id, turn || null); return true; }
+    return !!(turn && turn.keepStream);
+  };
   // the server forgets it: the answer must not name it in a checkpoint again (a replay of it would only 404)
   const forget = () => { if (turn && turn.stream === stream) turn.stream = null; dropStream(stream.id); };
   let res;
@@ -763,12 +789,19 @@ async function streamAnswer(messages, { model, effort, run, turn, signal, onReas
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
         body: JSON.stringify({ model, effort, session: lesson.session, messages, search: search || undefined, schema: lessonSchema(), own: turn && turn.ask && !followUp && !continuation ? String(turn.ask) : undefined, hold: stream.id }),
       });
-  } catch (e) { if (!kept()) forget(); throw e; }
+  } catch (e) {
+    // no headers: this id is not in a checkpoint yet, so nothing can replay it. A new request's hold (made as the
+    // request came in) goes, or a closing checkpoint would name an id the server may never have made. A replay's hold
+    // is kept while the page is leaving: the next page reads it again
+    if (replay ? !kept() : true) forget();
+    throw e;
+  }
   if (!res.ok) {
     forget();
     const j = await res.json().catch(() => ({}));
     throw Object.assign(new Error((j.error && j.error.message) || res.statusText), { code: (j.error && j.error.code) || 'http_' + res.status });
   }
+  if (turn) turn.stream = stream;   // confirmed: the server has it, so a checkpoint may name it
   modelApplied = res.headers.get('X-Model');
   // structured: the reply is one object {"lines":[…]}; its items are read as they complete, as if each were a line
   const structured = res.headers.get('X-Structured') === '1';

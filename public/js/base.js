@@ -164,6 +164,7 @@ let unloading = false, unloadTimer = 0; const unloadWaiters = [];
 const afterUnload = () => new Promise(r => unloadWaiters.push(r));   // never resolves if the page really goes away
 function unloadEnd() {
   unloading = false; clearTimeout(unloadTimer);
+  if (typeof dropUnloadKept === 'function') dropUnloadKept();   // the page stayed: held answers kept for a page that left are cut
   unloadWaiters.splice(0).forEach(f => f());
   if (typeof pendingHeld !== 'undefined') for (const t of pendingHeld) if (t.held && t.held.length) requestRelease(t);   // hand-overs held back meanwhile
 }

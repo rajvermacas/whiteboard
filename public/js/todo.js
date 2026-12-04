@@ -54,7 +54,8 @@ function todoPlan(turn, op) {
     if (doing != null) m.doing = doing;
     if (m.doing != null && m.done.some(n => Number(n) === Number(m.doing))) m.doing = null;   // finished since
   }
-  return doing != null || done.length ? { doing, done, list: t.id || null } : null;
+  // reopen goes with the op too (planDone's "still short" call): without it todoProgress refuses to start a done item again
+  return doing != null || done.length ? { doing, done, list: t.id || null, ...(op.reopen ? { reopen: true } : {}) } : null;
 }
 
 // a queued progress op, reached in the lesson (runQueue): tasks are marked done, or started, only now
