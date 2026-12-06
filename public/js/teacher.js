@@ -177,20 +177,21 @@ function applyPlan(turn, plan, replay) {
   const t = lesson.todo, waiting = !!(t && t.awaitGo);
   // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
   const named = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean);
-  // the go-ahead for a plan shown first (planOutline): the ✅ chip (turn.goAhead, known before the answer), or the
-  // answer's own "go": true. It may come as a steer or a side answer (asked while the outline still
-  // played), never from a drill on its own tab
+  // the go-ahead for a plan shown first (planOutline): the ✅ chip released it when it was asked (sendQ; turn.goAheadList
+  // is that list), or this answer's own "go": true. It may come as a steer or a side answer (asked while the outline
+  // still played), never from a drill on its own tab. Either way the answer teaches that list, as it is
   const big = depth === 'deep' || depth === 'course';
-  const said = waiting && !turn.ownTab && (plan.go === true || !!turn.goAhead);
-  const starts = said && big;
+  const chip = !!(turn.goAheadList && t && t.id === turn.goAheadList);
+  const said = waiting && !turn.ownTab && plan.go === true;
+  const starts = big && (said || chip);
   if (said && !big && !replay) { turn.planParts = true; turn.planStarter = true; planGoAhead(t, ` with a ${depth} answer: the plan goes on by itself from its first task`); return null; }   // planParts: its own "new" list does not replace the plan
   if (!big) return null;
   if (waiting && !starts) { dlog('plan: a', depth, 'answer while the plan shown first waits: taught, the plan keeps waiting'); return null; }
-  const course = depth === 'course' || (starts && !!t.asCourse);   // a course's outline stays a course
+  const course = depth === 'course' || (starts && !!(t.asCourse || t.course));   // a course's outline stays a course
   if (course) turn.depth = 'course';
   const parts = (starts && named.length < 2 ? t.items.filter(x => x.s !== 'dropped').map(x => x.task) : named).slice(0, course ? 12 : 8);
   if (parts.length < 2) return null;
-  if (replay && turn.planNow) { if (starts) { turn.planStarter = true; planGoAhead(t, '(after a reload)'); } return null; }   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
+  if (replay && turn.planNow) { if (starts && t.awaitGo) { turn.planStarter = true; planGoAhead(t, '(after a reload)'); } return null; }   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
   let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1);
   const inCourse = !!(t && t.course && todoNext());
   if (inCourse && !course) return null;   // a course with chapters left keeps them: a deep answer inside it (a side question, a steer, a follow-up) is taught but not planned
@@ -201,7 +202,7 @@ function applyPlan(turn, plan, replay) {
   // continuation (a list the teacher wrote itself has no parts to compare, and finished tasks must stay finished)
   const goOn = same || starts || (inCourse && course && now.length > 0 && Math.min(...now) > 1) || (!!t && turn.planAsk && todoNext() != null);
   if (starts) turn.planStarter = true;
-  if (starts && !replay) planGoAhead(t, `: teaching the plan shown first${plan.go === true ? '' : ' (the go-ahead message; the answer did not say "go")'}`);
+  if (starts && !replay && t.awaitGo) planGoAhead(t, `: teaching the plan shown first${plan.go === true ? '' : ' (the go-ahead message; the answer did not say "go")'}`);
   turn.planParts = true;   // its list comes from here: a {"todo":{"new":…}} line of its own does not replace it (todo.js)
   if (!goOn && !replay) todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });   // the goal: what the learner asked for
   const list = lesson.todo;
@@ -249,9 +250,6 @@ function planOutline(turn, plan, replay) {
 // the parts an answer's plan teaches are done once its lines have played: queued after them (a steer that cuts it drops this)
 // nothing said, nothing done
 function planDone(turn, run) {
-  // the ✅ go-ahead whose answer had no plan line: it still releases the plan, which then goes on by itself
-  // (not when this answer showed a new outline itself, which waits for its own go-ahead)
-  if (turn.goAhead && lesson && lesson.todo && lesson.todo.awaitGo && lesson.todo.by !== turn.key && turn.played && turn.saidLines > 0) { turn.planParts = true; planGoAhead(lesson.todo, ' (its answer had no plan line): the plan goes on by itself'); }
   if (!(turn.planNow && turn.planNow.length && lesson && lesson.todo && turn.saidLines > 0)) return;
   // the lines this answer was expected to say (the same "go on" threshold sendQ uses): one that reached it, at once or
   // after the go-on, taught its whole plan and finishes every part as before. Only one still short after the go-on
@@ -453,8 +451,10 @@ async function sendQ(q, opts, opened) {
   }
   // a side question is answered on its own new tab (in the tab strip, with its own steps to look back at later)
   // the go-ahead for a plan shown first stays on the board of that plan (it starts the lesson there)
+  // the ✅ chip is the learner's certain go-ahead: the plan is released now, and this answer teaches it (its marks
+  // count from its first line, whatever order the teacher writes its plan and marks in, also as a side answer)
   turn.goAhead = goAheadQ(q);
-  if (turn.goAhead) dlog('plan: this message is the go-ahead for the plan shown first');
+  if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
   // while a plan shown first waits, a question stays on its board: a typed reply may be its go-ahead (the teacher
   // decides that only in its answer), and the plan is taught where it was shown
   turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);
