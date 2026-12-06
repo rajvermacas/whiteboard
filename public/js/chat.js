@@ -812,6 +812,7 @@ function stopAll(dropPark = true, why = '', keepHeld = false) {
   if (queue.length || streaming || forks.length || pendingHeld.size) dlog('stopAll' + (why ? ` (${why})` : ''), queue.length, 'queued, streaming=' + streaming, dropPark && forks.length ? `· drops stack: ${forkStack()}` : '', pendingHeld.size ? `· drops ${pendingHeld.size} background` : '', why ? '' : (new Error().stack || '').split('\n').slice(1, 4).map(l => l.trim().replace(/^at /, '')).join(' < '));
   gen++;
   queue.length = 0;
+  if (stv.reading && stv.reading.paused()) stInterrupt();   // ■ or a new question while the Super Teacher's reading is paused: it ends, or its gate would hold the next lesson
   Voice.stop(); narrationDone = Promise.resolve();
   if (scrub) scrub.playing = false;
   if (abortCtl) { abortCtl.abort(); abortCtl = null; }

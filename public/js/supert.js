@@ -134,7 +134,7 @@ function stSpeak(p, item, ad) {
       item.readStarted = true;
       const r = stv.reading = Voice.readAloud(readable(item.a), { keep: true }); stv.readingItem = item;
       const nb = ad.nextElementSibling; btn = nb && nb.classList.contains('apSpeak') && nb.autoRead ? nb : null;
-      if (btn) btn.autoRead();   // its button shows ⏸ while it reads (click: pause / resume)
+      if (btn) btn.autoRead(r);   // its button shows ⏸ while it reads (click: pause / resume)
       await r.done;
       ok = !item.ended;
       if (item.cut) dlog('super teacher: reading stopped after', r.heard(), 'of', r.parts.length, 'sentences for the next question');

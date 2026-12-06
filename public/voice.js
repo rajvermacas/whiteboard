@@ -381,7 +381,12 @@ window.Voice = (() => {
     const ctxRa = ra;
     const me = raCur = { stopped: false, src: null, wake: null, keep, end: false, n: 0 };
     const halted = new Promise(r => { me.halt = r; });   // a stop while a sentence is still being made ends at once
-    me.stop = () => { me.stopped = true; me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
+    // pause()/resume(): this reading holds still (the Super Teacher answer's ⏸), on its own: Z's hold (raHold) neither
+    // lifts nor is lifted by it. A stop or a steer of a paused reading ends it at once (its sentence cannot finish)
+    const unpause = () => { const g = me.pauseGate; me.paused = false; me.pauseGate = null; if (g) g.open(); if (!raHold && ctxRa.state === 'suspended') ctxRa.resume().catch(() => {}); };
+    me.pause = () => { if (me.paused || me.stopped) return; me.paused = true; let o; me.pauseGate = new Promise(r => { o = r; }); me.pauseGate.open = o; if (me.sounding && ctxRa.state === 'running') ctxRa.suspend().catch(() => {}); log('read aloud: paused by its button'); };
+    me.resume = () => { if (me.paused) { unpause(); log('read aloud: resumed by its button'); } };
+    me.stop = () => { me.stopped = true; if (me.paused) unpause(); me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
     log('read aloud:', parts.length, 'sentence(s) with', voiceName());
     me.done = (async () => {
       let next = synthKokoro(parts[0]); next.catch(() => {});
@@ -391,7 +396,7 @@ window.Voice = (() => {
         const got = await Promise.race([withTimeout(next, 120000), halted]);
         if (me.stopped || me.end) break;
         if (i + 1 < parts.length) { next = synthKokoro(parts[i + 1]); next.catch(() => {}); }
-        while (raHold && !me.stopped && !me.end) await Promise.race([raHold, halted]);   // (halted stays resolved after a stop or end)
+        while ((raHold || me.pauseGate) && !me.stopped && !me.end) await Promise.race([raHold || me.pauseGate, halted]);   // (halted stays resolved after a stop or end)
         if (me.stopped || me.end) break;
         me.sounding = true;
         const buf = stretchBuf(got.buf, rate / got.g), src = me.src = ctxRa.createBufferSource();
@@ -404,7 +409,7 @@ window.Voice = (() => {
         me.n = i + 1; me.playing = false;
       }
     })().finally(() => { if (raCur === me) raCur = null; });
-    return { done: me.done, stop: me.stop, endAfterSentence: () => { me.end = true; me.halt(null); }, said: () => parts.slice(0, me.n), heard: () => me.n + (me.playing ? 1 : 0), parts };   // heard: said, or being said now
+    return { done: me.done, stop: me.stop, pause: me.pause, resume: me.resume, paused: () => !!me.paused, endAfterSentence: () => { if (me.paused) return me.stop(); me.end = true; me.halt(null); }, said: () => parts.slice(0, me.n), heard: () => me.n + (me.playing ? 1 : 0), parts };   // heard: said, or being said now
   }
   // from a click or key press: makes the reading context now, so a reading started later (the Super Teacher's answer
   // once it arrives) may sound in Safari
@@ -424,7 +429,7 @@ window.Voice = (() => {
   }
   function resumeReading() {
     const h = raHold; raHold = null; if (!h) return;
-    if (ra && ra.state === 'suspended') ra.resume().catch(() => {});
+    if (ra && ra.state === 'suspended' && !(raCur && raCur.paused)) ra.resume().catch(() => {});   // a reading paused by its button stays paused
     h.open();
   }
   function stopReading(all = true) { if (raCur && (all || !raCur.keep)) { raCur.stop(); raCur = null; } }
