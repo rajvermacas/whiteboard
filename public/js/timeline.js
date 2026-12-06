@@ -164,6 +164,7 @@ function answerNo(i) { const keys = []; for (let j = 0; j <= i; j++) { const t =
 
 function enterScrub() {
   if (scrub) return;
+  stBackNoteOff();
   scrub = { i: -1, applied: -1, token: 0, live: { objs: [...objs.values()].filter(o => !o.erasing).map(o => cloneCmd(o.cmd)), camera: { ...camera } }, playing: false };
   resetBoard();   // the live objects are saved above; showStep builds the board of the step from nothing (else later steps' drawings stay on it)
   document.body.classList.add('scrubbing');
@@ -173,6 +174,7 @@ function enterScrub() {
 // set-aside answer drops them (with one, nothing is stopped: they wait as that answer does)
 function exitScrub(keepCamera = false, keepHeld = false) {
   if (!scrub) return;
+  stBackNoteOff();
   const live = scrub.live; scrub = null;
   // an answer set aside to look back keeps going (Continue in the bar picks it up); anything else is stopped
   if (parked) { gen++; Voice.stop(); narrationDone = Promise.resolve(); updateSendBtn(); }

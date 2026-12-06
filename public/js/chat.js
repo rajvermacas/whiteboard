@@ -286,7 +286,7 @@ function setPaused(on) {
   if (!on && stv.gate && stInterrupt()) { /* the learner chose the lesson: the reading stopped (supert.js), the lesson plays now */ }
   else if (!on && stv.gate) { dlog('▶ while the Super Teacher reads: the lesson plays on when it has finished'); stGateWait().then(() => setPaused(false)); return; }   // one voice at a time (supert.js)
   if (!on) appPaused = false;
-  if (on && pausedAt == null) { pausedAt = performance.now(); Voice.pause(); dlog('paused'); }
+  if (on && pausedAt == null) { pausedAt = performance.now(); Voice.pause(); stBackNoteOff(true); dlog('paused'); }   // a pause: no "back to the lesson" later
   else if (!on && pausedAt != null) {
     pausedTotal += performance.now() - pausedAt; pausedAt = null; Voice.resume(); pauseWaiters.splice(0).forEach(f => f()); dlog('resumed');
   }
@@ -746,7 +746,7 @@ function askRoute(mode = 'fork') {
   return { how: 'new', state };
 }
 function ask(q, mode = 'fork', extra = {}) {
-  planSkip = false;
+  planSkip = false; stBackNoteOff();   // a new lesson question: its answer is not a "back to the lesson"
   if (lesson) { lesson.planHalted = false; lesson.planAuto = null; }   // asking anything lifts a ■ stop; the plan's own question (if any) was answered over
   // asking means done drawing (the sketch goes with the question, as with ✓): the pen is put down, so the answer is not
   // left waiting for it (a waiting answer holds off while the pen is on)
@@ -809,6 +809,7 @@ function finishTyping() {
 }
 
 function stopAll(dropPark = true, why = '', keepHeld = false) {
+  stBackNoteOff();
   if (queue.length || streaming || forks.length || pendingHeld.size) dlog('stopAll' + (why ? ` (${why})` : ''), queue.length, 'queued, streaming=' + streaming, dropPark && forks.length ? `· drops stack: ${forkStack()}` : '', pendingHeld.size ? `· drops ${pendingHeld.size} background` : '', why ? '' : (new Error().stack || '').split('\n').slice(1, 4).map(l => l.trim().replace(/^at /, '')).join(' < '));
   gen++;
   queue.length = 0;

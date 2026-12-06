@@ -48,6 +48,7 @@
   <main id="main">
     <section id="boardWrap">
       <div id="speedFlash" aria-live="polite" hidden></div>
+      <div id="backNote" aria-live="polite" hidden></div>
       <svg id="board" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <pattern id="dots" width="32" height="32" patternUnits="userSpaceOnUse">
@@ -79,7 +80,7 @@
         <span id="tlLabel"></span>
         <button id="tlLive" hidden title="Back to the live board">Live ●</button>
       </div>
-      <button id="chatShowBtn" hidden title="Show the chat (C)" aria-label="Show chat" aria-controls="chat" aria-expanded="false">⟨ 💬 <span class="lbl">Chat</span></button>
+      <button id="chatShowBtn" hidden title="Show the teacher (C)" aria-label="Show teacher" aria-controls="chat" aria-expanded="false">⟨ 💬 <span class="lbl">Teacher</span></button>
       <div id="emptyHint">Ask a question → the teacher talks in the chat and draws here at the same time. Double-click any drawing to open up what is inside it.</div>
     </section>
 
@@ -89,7 +90,7 @@
         <span class="chatHeadR">
           <span id="ctxMeter" hidden></span>
           <button id="clearChatBtn" title="Clear chat">Clear chat</button>
-          <button id="chatHideBtn" title="Hide the chat, so the board fills the window (C)" aria-label="Hide chat" aria-controls="chat" aria-expanded="true">⟩</button>
+          <button id="chatHideBtn" title="Hide the teacher, so the board fills the window (C)" aria-label="Hide teacher" aria-controls="chat" aria-expanded="true">⟩</button>
         </span>
       </div>
       <div id="modelPop" hidden>

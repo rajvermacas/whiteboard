@@ -116,7 +116,7 @@ function stSpeak(p, item, ad) {
   const run = stv.chain.then(async () => {
     if (!live()) return false;
     let open; const gate = stv.gate = new Promise(r => { open = r; }); stv.open = open;
-    let look = null, ok = false, btn = null;
+    let look = null, ok = false, btn = null, back = null;
     try {
       if (scrub && scrub.playing && !isPaused()) { setPaused(true); look = pausedAt; }
       // the lesson's line is said to its end. Real time, not the lesson clock (which stands still while paused, so a
@@ -133,10 +133,12 @@ function stSpeak(p, item, ad) {
       dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
       item.readStarted = true;
       const r = stv.reading = Voice.readAloud(readable(item.a), { keep: true }); stv.readingItem = item;
+      const epoch = stv.noteEpoch, turn = liveTurn;   // a lesson question, ■ or the lesson ending meanwhile: no label (stBackNoteOff)
       const nb = ad.nextElementSibling; btn = nb && nb.classList.contains('apSpeak') && nb.autoRead ? nb : null;
       if (btn) btn.autoRead(r);   // its button shows ⏸ while it reads (click: pause / resume)
       await r.done;
       ok = !item.ended;
+      if (r.heard() > 0 && epoch === stv.noteEpoch && turn) back = turn;
       if (item.cut) dlog('super teacher: reading stopped after', r.heard(), 'of', r.parts.length, 'sentences for the next question');
     } catch (e) {
       dlog('super teacher: read aloud failed', String(e.message || e));
@@ -145,6 +147,12 @@ function stSpeak(p, item, ad) {
       if (btn) btn.autoDone();
       if (stv.readingItem === item) { stv.reading = null; stv.readingItem = null; }
       if (stv.gate === gate) { stv.gate = null; stv.open = null; }
+      // it was heard (to its end, or cut by ▶ or ✕) and the same lesson answer has more to say, which plays on now (not
+      // paused, or paused only for this reading or by the Z that asked it, which stHoldDone lifts): that answer's next
+      // line shows "Back to the lesson" (stBackNote)
+      if (back && g === stv.gen && (!isPaused() || (look != null && pausedAt === look) || (stv.heldAt != null && pausedAt === stv.heldAt))
+        && (queue.some(x => x.say != null && x.turn === back) || (currentItem && currentItem.say != null && currentItem.turn === back)
+          || (back === liveTurn && streamingLive()))) stv.backNote = { turn: back };   // (currentItem: a line taken from the queue, waiting at the gate; if it already sounded, the idle end clears the note)
       open();
       if (look != null && pausedAt === look) setPaused(false);
     }
@@ -219,4 +227,26 @@ function stClosed(p) {
   for (const x of p.thread) if (!x.done) { x.a = x.a || ''; x.done = true; }
 }
 // a session switch or reload: nothing of the last lesson's Super Teacher goes on
-function stReset() { stv.cutByPlay = null; stv.gen++; stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); Voice.resumeReading(); if (stv.open) { const o = stv.open; stv.gate = null; stv.open = null; o(); } }
+function stReset() { stv.cutByPlay = null; stBackNoteOff(); stv.gen++; stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); Voice.resumeReading(); if (stv.open) { const o = stv.open; stv.gate = null; stv.open = null; o(); } }
+
+// the lesson's first line after a Super Teacher reading (teacher.js runQueue): a small label at the bottom of the board
+// says the lesson is back, with the plan task it is on. Only on a line of the answer the reading interrupted
+let backNoteTimer = null;
+stv.noteEpoch = 0;
+function stBackNote(it) {
+  if (!stv.backNote) return;
+  const mine = it.turn === stv.backNote.turn; stv.backNote = null;
+  if (!mine) return;
+  const nx = todoNext(), n = $('#backNote');
+  n.textContent = '↩ Back to the lesson' + (nx ? ' · ' + nx.task : '');
+  n.hidden = false; n.classList.remove('out');
+  dlog('super teacher: back to the lesson' + (nx ? ' (task ' + nx.n + ')' : ''));
+  clearTimeout(backNoteTimer); backNoteTimer = setTimeout(() => n.classList.add('out'), 4000);
+}
+$('#backNote').addEventListener('transitionend', e => { if (e.target.classList.contains('out')) e.target.hidden = true; });
+// a lesson question, ■, a look-back or the lesson going idle: no label is due any more, and one on screen goes.
+// A pause (keepReading) only drops a label waiting for its line: a reading still going may earn one when ▶ cuts it
+function stBackNoteOff(keepReading = false) {
+  stv.backNote = null; if (!keepReading) stv.noteEpoch++;
+  clearTimeout(backNoteTimer); const n = $('#backNote'); n.hidden = true; n.classList.remove('out');
+}

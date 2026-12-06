@@ -59,6 +59,8 @@ button { font: inherit; cursor: pointer; }
 .tools button:disabled { opacity: .45; cursor: default; }
 #speedFlash { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; padding: 6px 14px; border-radius: 999px; background: rgba(31, 35, 40, .82); color: #fff; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; pointer-events: none; transition: opacity .35s; }
 #speedFlash.out { opacity: 0; }
+#backNote { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%); z-index: 5; max-width: 70%; padding: 5px 14px; border-radius: 999px; background: #eef4ff; border: 1px solid #b6cdf5; color: #1f4f9a; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; transition: opacity .5s; }
+#backNote.out { opacity: 0; }
 
 /* ---------- layout ---------- */
 #main { flex: 1 1 auto; display: flex; min-height: 0; }

@@ -103,13 +103,14 @@ async function runQueue() {
         const r = await Promise.race([vp, guard.then(() => { settled(); dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]).finally(() => { clearTimeout(vt); if (voicePending) { voicePending = false; renderTeaching(); } });
         guard.cancel();
         if (it.run && it.run.gen !== gen) continue;
+        stBackNote(it);   // the first line after a Super Teacher reading, as it sounds (supert.js)
         dlog('say', r.duration ? r.duration.toFixed(1) + 's' : 'no audio', JSON.stringify(it.say.slice(0, 50)));
         beginPace(r.duration || it.say.length / SPEAK_CPS);
         // the chat text keeps up with the voice: in a slower lesson the voice keeps its natural pace (only the pen slows)
         if (!it.repeat) typeInto(it.turn, it.say, r.duration ? it.say.length / (r.duration * Math.min(1, lessonRate)) : null);
         narrationDone = r.done.then(() => lsleep(BEAT_GAP_MS)); r.done.then(updateSendBtn);
         updateSendBtn();
-      } else { beginPace(it.say.length / SPEAK_CPS); if (!it.repeat) typeInto(it.turn, it.say, SPEAK_CPS); }
+      } else { stBackNote(it); beginPace(it.say.length / SPEAK_CPS); if (!it.repeat) typeInto(it.turn, it.say, SPEAK_CPS); }
       continue;
     }
     const run = it.run;
@@ -140,7 +141,7 @@ async function runQueue() {
   if (switchReq) takeSwitch();
   if (!queue.length) break;
   }
-  queueRunning = false; currentItem = null; updateSendBtn(); renderResumeBar();
+  queueRunning = false; currentItem = null; updateSendBtn(); renderResumeBar(); if (!streamingLive()) stBackNoteOff();
   // every plan goes on by itself once its answer has played to the end (a course's chapter too)
   planSoon();   // the lesson's plan goes on once the learner is free (memory.js); ■ stop halts it
   learnSoon();   // what this lesson showed about how the learner learns goes into their profile (learner.js)
