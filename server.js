@@ -349,12 +349,12 @@ maya.setVoiceScript(makeVoiceScript(upstreamFor, () => !!API_KEY));
 // Search results go to the teacher as marked, untrusted context. WEB_SEARCH=off turns it off; Tavily is used when TAVILY_API_KEY is set, DuckDuckGo otherwise.
 const searchOn = () => links.enabled() && !/^(0|off|false|no)$/i.test(process.env.WEB_SEARCH || '');
 // the learner's own words (without the BOARD NOW state the app puts in front of them)
-// the learner's own words: the blocks the app puts in front of them (LEARNING HISTORY, AGENT RESEARCH, BOARD NOW, in any order) are
+// the learner's own words: the blocks the app puts in front of them (LEARNER PROFILE, AGENT RESEARCH, BOARD NOW, in any order) are
 // not theirs, so a link or a word in them never decides a web search or a link to read
-const APP_BLOCK = /^\s*(?:LEARNING HISTORY[\s\S]*?END OF LEARNING HISTORY|AGENT RESEARCH[\s\S]*?END OF AGENT RESEARCH|BOARD NOW[\s\S]*?END OF BOARD NOW)\s*/;
+const APP_BLOCK = /^\s*(?:LEARNER PROFILE[\s\S]*?END OF LEARNER PROFILE|AGENT RESEARCH[\s\S]*?END OF AGENT RESEARCH|BOARD NOW[\s\S]*?END OF BOARD NOW)\s*/;
 function ownWords(text) { let t = String(text || ''), was; do { was = t; t = t.replace(APP_BLOCK, ''); } while (t !== was); return t; }
 // msgs.own: the learner's words as the browser sent them, apart from everything the app puts around them (BOARD NOW,
-// LEARNING HISTORY, AGENT RESEARCH, the notes on a side question or a drawing it opened); callers that send no own
+// LEARNER PROFILE, AGENT RESEARCH, the notes on a side question or a drawing it opened); callers that send no own
 // words (opencode / MCP) have no such blocks, and ownWords only takes off the ones it knows
 const ownOf = body => typeof body.own === 'string' && body.own.trim() ? body.own.slice(0, 8000) : null;
 const lastUserText = msgs => { if (msgs.own != null) return msgs.own; for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return ownWords(textOf(msgs[i].content)); return ''; };
@@ -564,8 +564,8 @@ function listSessions() {
   }
   return out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
-// What the learner studied in their other recent sessions, so the teacher can suggest what to learn next: each session's
-// name, its lesson outline (parts taught so far) and the questions the learner asked, newest sessions first.
+// What the learner did in their other recent sessions, so the teacher builds on it (the learner profile): each session's
+// name, its lesson plan (parts taught so far), the questions the learner asked and what they found hard, newest first.
 function learningHistory(exclude) {
   const out = [];
   for (const s of listSessions()) {
@@ -576,7 +576,15 @@ function learningHistory(exclude) {
     const ol = isObj(d.lesson.outline) && Array.isArray(d.lesson.outline.parts) ? d.lesson.outline.parts.map((x, i) => (i < (Number(d.lesson.outline.done) || 0) ? '✓ ' : '· ') + String(x)) : null;
     const o = td && td.length ? td : ol;
     const asked = d.chat.filter(m => m.role === 'user' && typeof m.text === 'string' && m.text.trim()).map(m => m.text.trim().slice(0, 140));
-    out.push({ topic: s.topic, updatedAt: s.updatedAt, outline: o ? { parts: o.slice(0, 8) } : null, asked: asked.slice(-8), more: Math.max(0, asked.length - 8) });
+    // what they found hard there (memory.js noteSignal), newest first, each spot once
+    const hard = [];
+    for (const x of (Array.isArray(d.lesson.signals) ? d.lesson.signals : []).slice().reverse()) {
+      if (!isObj(x) || typeof x.line !== 'string') continue;
+      const h = x.k === 'lookback' ? `looked back at “${x.line}”` : x.k === 'slower' ? `slowed down at “${x.line}”` : `${x.k === 'again' ? 'asked again' : 'said it was unclear'}: “${String(x.q || '')}” (at “${x.line}”)`;
+      if (!hard.some(y => y.includes(`“${x.line}”`))) hard.push(h);
+      if (hard.length >= 4) break;
+    }
+    out.push({ topic: s.topic, updatedAt: s.updatedAt, outline: o ? { parts: o.slice(0, 8) } : null, asked: asked.slice(-8), more: Math.max(0, asked.length - 8), hard });
     if (out.length >= 8) break;
   }
   return out;
@@ -605,6 +613,27 @@ async function handleInflight(req, res, id) {
   }
   if (req.method === 'DELETE') { try { fs.unlinkSync(file); } catch {} return sendJSON(res, 200, { ok: true }); }
   return sendJSON(res, 405, { error: { code: 'method' } });
+}
+// ---------- the learner profile: the teacher's own notes on how this learner learns, across all lessons ----------
+// learner/profile.json { profile, updatedAt }. The browser rewrites it after a lesson's answers (learner.js); a write
+// names the updatedAt it started from, so an update made meanwhile (another window) is never overwritten: 409, tried again later.
+const LEARNER_FILE = path.join(__dirname, 'learner', 'profile.json');
+function readLearner() {
+  try { return JSON.parse(fs.readFileSync(LEARNER_FILE, 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return { profile: '', updatedAt: null }; throw e; }
+}
+async function handleLearner(req, res) {
+  if (req.method === 'GET') return sendJSON(res, 200, readLearner());
+  if (req.method !== 'PUT') return sendJSON(res, 405, { error: { code: 'method' } });
+  let d; try { d = JSON.parse(await readBody(req, 100_000)); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request' } }); }
+  if (!isObj(d) || typeof d.profile !== 'string' || !d.profile.trim() || d.profile.length > 20000 || (d.base !== null && typeof d.base !== 'string')) return sendJSON(res, 400, { error: { code: 'invalid_request' } });
+  const cur = readLearner();
+  if (cur.updatedAt !== d.base) return sendJSON(res, 409, { error: { code: 'changed', message: 'the profile was updated meanwhile' }, ...cur });
+  const doc = { profile: d.profile.trim(), updatedAt: new Date().toISOString() };
+  fs.mkdirSync(path.dirname(LEARNER_FILE), { recursive: true });
+  fs.writeFileSync(LEARNER_FILE + '.tmp', JSON.stringify(doc));
+  fs.renameSync(LEARNER_FILE + '.tmp', LEARNER_FILE);
+  return sendJSON(res, 200, doc);
 }
 async function handleSessions(req, res, url) {
   let id;
@@ -832,6 +861,7 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
     if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody, agentModels);
+    if (url.pathname === '/api/learner') return await handleLearner(req, res);
     if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);
