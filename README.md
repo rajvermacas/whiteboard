@@ -29,6 +29,8 @@ To get the latest version: `git pull`, then restart the server.
 
 **Shows its plan first when you ask.** Say *"first tell me your plan"*, *"what will you cover?"* or anything that means it, at the start or in the middle of a lesson, and the teacher teaches nothing yet: it says in a line or two how it will take you through it, writes the topics on the board as a numbered list, and asks whether to go ahead. The topics become the lesson's plan at once, marked *waiting for your go-ahead*: it does not go on by itself and the chip under the chat says **✅ Go ahead with this plan**. Say yes (in any words) or click the chip and it teaches the plan; ask it to change the topics and it shows the revised plan and waits again; anything else you ask meanwhile is answered and the plan keeps waiting. Without that request a question is taught straight away, as always.
 
+**Learns how you learn, across lessons.** After each answer the teacher keeps its own notes on you in `learner/profile.json`: how you learn best, what you find hard and why (a missing basic, too abstract without an example, too fast…), what cleared it up, what you already know, your habits and how to teach you. It takes them from your questions, "explain again"s, look-backs and slow-downs, and what you asked the Super Teacher, and a second, separate model call reviews each rewrite (passes it or corrects it) before it is saved. Every question carries these notes, along with your recent sessions' plans and hard spots, so the next lesson builds on what you know and teaches the hard parts the way that worked. Delete the file to start over.
+
 **Suggests what to learn next.** Ask *"what should I learn next?"* (in any words) and the teacher looks at your recent sessions (their names, lesson outlines and which parts are still untaught, and the questions you asked) plus this conversation, then offers 3–5 topic cards, each with why it fits you. Click a card (or its 📚 chip) to start teaching it: on an empty board it is taught right there and the session takes the topic's name; if the board is in use, the topic starts in a new session. The history comes from `/api/history`, and a question is not sent if it can't be loaded.
 
 The app sizes its limits to the depth the teacher chose (how much it may draw, and whether a short answer is sent back for more drawing). It never inspects your words itself.
@@ -278,6 +280,7 @@ public/js/            the front end, as plain scripts loaded in order (they shar
   board.js            command normalisation, animation, camera, board operations, selection
   input.js            pointer, wheel and keyboard on the board
   popup.js            right-click → Ask whiteboard popups and their hand-off to the teacher
+  learner.js          the learner profile: notes on how the learner learns, rewritten and reviewed after answers
   supert.js           the Super Teacher (hold Z / the whole-board popup): its context, thread, compaction and voice
   timeline.js         toolbar, steps & timeline, sessions
   chat.js             chat UI, suggestions, question tree, side questions and going back
