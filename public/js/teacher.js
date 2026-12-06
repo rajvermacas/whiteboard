@@ -156,6 +156,7 @@ const DEPTH_LIMITS = {
   deep:    { cmds: 240, writes: 12, minPics: 6, minSays: 22 },   // the big picture and every part, in one answer
   course:  { cmds: 300, writes: 14, minPics: 6, minSays: 22 },   // one chapter per answer (the first adds the introduction and the roadmap)
   suggest: { cmds: 0,   writes: 0, minPics: 0, minSays: 0 },   // what to learn next: topic cards in the chat, nothing drawn
+  outline: { cmds: 24,  writes: 14, minPics: 0, minSays: 0 },   // the plan first: a numbered list of the topics, nothing taught, waits for the go-ahead
 };
 const limitsOf = turn => DEPTH_LIMITS[turn.depth] || DEPTH_LIMITS.explain;
 // No plan line (the model forgot it, or a short side answer skipped it): judge the "show it" follow-up by what was said
@@ -169,9 +170,10 @@ const shapeOf = turn => turn.depth || ((((turn.light && !turn.steersMain) || tur
 // the Continue chip and the plan going on by itself all follow one plan. Returns the progress op for the part it
 // starts with (queued in stream order); the parts it teaches are marked done once all its lines have played (send).
 function applyPlan(turn, plan, replay) {
-  const depth = ['quick', 'explain', 'deep', 'course', 'suggest'].includes(plan.depth) ? plan.depth : 'explain';
+  const depth = ['quick', 'explain', 'deep', 'course', 'suggest', 'outline'].includes(plan.depth) ? plan.depth : 'explain';
   turn.depth = depth;
-  dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160));
+  dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160), plan.go === true ? '· starts the waiting plan' : '');
+  if (depth === 'outline') return planOutline(turn, plan, replay);
   if (depth !== 'deep' && depth !== 'course') return null;
   const course = depth === 'course';
   // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
@@ -179,14 +181,15 @@ function applyPlan(turn, plan, replay) {
   if (parts.length < 2) return null;
   if (replay && turn.planNow) return null;   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
   let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1);
-  const t = lesson.todo, inCourse = !!(t && t.course && todoNext());
+  const t = lesson.todo, inCourse = !!(t && t.course && todoNext()), starts = !!(t && t.awaitGo && plan.go === true && !turn.light);   // the go-ahead for a plan shown first
   if (inCourse && !course) return null;   // a course with chapters left keeps them: a deep answer inside it (a side question, a steer, a follow-up) is taught but not planned
   if (!todoPlans(turn)) return null;   // a side answer or a drill never plans the lesson (todo.js)
   // the same parts as the plan that made the list (compared with those, not with tasks the teacher reworded or added since)
   const same = !!(t && t.parts) && t.parts.length === parts.length && t.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
   // going on keeps the list, however this answer words its parts: a course's later chapter, or the plan's own
   // continuation (a list the teacher wrote itself has no parts to compare, and finished tasks must stay finished)
-  const goOn = same || (inCourse && course && now.length > 0 && Math.min(...now) > 1) || (!!t && turn.planAsk && todoNext() != null);
+  const goOn = same || starts || (inCourse && course && now.length > 0 && Math.min(...now) > 1) || (!!t && turn.planAsk && todoNext() != null);
+  if (goOn && t && t.awaitGo && !replay) { delete t.awaitGo; dlog('plan: the learner said go ahead: teaching the plan shown first'); renderTodo(); renderChips(); saveSoon(); }
   turn.planParts = true;   // its list comes from here: a {"todo":{"new":…}} line of its own does not replace it (todo.js)
   if (!goOn && !replay) todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });   // the goal: what the learner asked for
   const list = lesson.todo;
@@ -196,11 +199,29 @@ function applyPlan(turn, plan, replay) {
   now = now.filter(n => n <= list.items.length);
   const first = todoNext();
   if (course) now = [now.length ? Math.min(...now) : first ? first.n : 1];   // a course answer teaches one chapter
-  else if (!now.length) now = goOn ? (first ? [first.n] : []) : list.items.map((_, i) => i + 1);   // a new deep answer teaches every part
+  else if (!now.length) now = goOn && !starts ? (first ? [first.n] : []) : list.items.map((x, i) => x.s === 'dropped' ? 0 : i + 1).filter(Boolean);   // a new deep answer (and the go-ahead for a plan shown first) teaches every part
   turn.planNow = now;
   if (!now.length || replay) return null;
   const pr = todoPlan(turn, { doing: Math.min(...now) }); turn.todoMarks = null;   // turn.todoMarks: only the marks the teacher wrote itself (planDone, "go on")
   return pr;
+}
+
+// "First tell me your plan": an outline answer lists the topics it would teach and teaches none. Its parts become the
+// lesson's to-do list at once, waiting for the learner's go-ahead (list.awaitGo): until then the plan does not go on by
+// itself and the Continue chip offers "Go ahead". The answer that starts it plans deep or course with "go": true.
+// A revised outline (the learner changed it) replaces the list and waits again.
+function planOutline(turn, plan, replay) {
+  if (replay || !todoPlans(turn)) return null;
+  const parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean).slice(0, 12);
+  if (parts.length < 2) { dlog('plan: outline without topics: nothing to wait for'); return null; }
+  todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });
+  const list = lesson.todo;
+  if (!list || list.by !== turn.key) return null;
+  list.parts = parts; list.awaitGo = true; delete list.course;
+  turn.planParts = true;
+  dlog('plan: outline of', parts.length, 'topics: waits for the go-ahead');
+  renderTodo(); saveSoon();
+  return null;
 }
 
 // the parts an answer's plan teaches are done once its lines have played: queued after them (a steer that cuts it drops this)
@@ -627,7 +648,7 @@ function lessonSchema() {
   const item = { anyOf: [
     one('say', { type: 'string' }),
     { type: 'object', required: ['cmd'], additionalProperties: true, properties: { cmd: { type: 'string', enum: [...TYPES].filter(t => t !== 'ink') } } },
-    one('plan', { type: 'object', required: ['depth'], additionalProperties: true, properties: { depth: { type: 'string', enum: ['quick', 'explain', 'deep', 'course', 'suggest'] } } }),
+    one('plan', { type: 'object', required: ['depth'], additionalProperties: true, properties: { depth: { type: 'string', enum: ['quick', 'explain', 'deep', 'course', 'suggest', 'outline'] } } }),
     one('next', { type: 'array', items: { type: 'string' } }),
     one('back', { type: 'object', required: ['topic', 'say'], additionalProperties: false, properties: { topic: { type: 'string' }, say: { type: 'string' } } }),
     one('ok', { type: 'boolean' }),

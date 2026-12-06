@@ -78,7 +78,8 @@ function todoProgress(p) {
 // for the "go on" follow-up of an answer: the tasks it marked are not shown as done yet (their lines still play)
 const todoMarksNote = turn => { const m = turn && turn.todoMarks; return m && (m.done.length || m.doing != null) ? ` In this answer you already marked${m.done.length ? ` done: task ${m.done.join(', ')}` : ''}${m.done.length && m.doing != null ? ';' : ''}${m.doing != null ? ` doing: task ${m.doing}` : ''} (the to-do list does not show that yet, because those lines are still being said). Do not teach or mark the done ones again${m.doing != null && !m.done.includes(m.doing) ? `; finish teaching task ${m.doing} from where you stopped and mark it done${turn.depth === 'course' ? '' : ', then go on'}` : turn.depth === 'course' ? '' : ', go on with the next unfinished task'}.${turn.depth === 'course' ? ' This answer teaches only its own chapter: never start the next one, it comes in the next answer.' : ''}` : ''; };
 // the next task to teach, for the Continue chip
-const todoNext = () => { const t = lesson && lesson.todo; if (!t) return null; const i = t.items.findIndex(x => x.s === 'doing' || x.s === 'todo'); return i < 0 ? null : { n: i + 1, task: t.items[i].task }; };
+// a plan shown first waits for the learner's go-ahead (teacher.js planOutline): nothing is next until then
+const todoNext = () => { const t = lesson && lesson.todo; if (!t || t.awaitGo) return null; const i = t.items.findIndex(x => x.s === 'doing' || x.s === 'todo'); return i < 0 ? null : { n: i + 1, task: t.items[i].task }; };
 
 // the list as sent with every question (the last message, so it never breaks the cached history before it)
 function todoPrompt() {
@@ -86,6 +87,7 @@ function todoPrompt() {
   if (!t || !t.items.length) return '\nLESSON TO-DO LIST: none yet (start one, see THE LESSON TO-DO LIST).\n';
   const mark = { todo: '[ ]', doing: '[doing]', done: '[done]', dropped: '[dropped]' };
   const left = t.items.filter(x => x.s === 'todo' || x.s === 'doing').length;
+  if (t.awaitGo) return `\nLESSON TO-DO LIST, WAITING FOR THE LEARNER'S GO-AHEAD (the outline you showed; nothing of it is taught yet):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. [ ] ${x.task}`).join('\n')}\nIf this message gives the go-ahead (yes, go ahead, continue, start, sounds good, teach task N, or the like), plan "deep" (or "course" for a whole course) with "go": true and these same tasks as "parts", in this order, and teach. If it changes the outline, answer with a revised "outline". Anything else: answer it, and the outline keeps waiting.\n`;
   return `\n${t.course ? 'COURSE' : 'LESSON'} TO-DO LIST (your plan for this ${t.course ? 'course: its tasks are its chapters, one per answer' : 'lesson'}; ${left ? `${left} task${left > 1 ? 's' : ''} still to teach` : 'no task left to teach'}):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. ${mark[x.s]} ${x.task}`).join('\n')}\n`;
 }
 
@@ -103,7 +105,7 @@ function renderTodo() {
   const doing = t.items.find(x => x.s === 'doing');
   const label = document.createElement('span'); label.className = 'todoLabel';
   // folded: the task being taught still shows in the header
-  label.textContent = `${t.course ? 'Course' : 'Plan'} · ${done}/${all} · ${todoOpen || !doing ? t.goal || '' : '▶ ' + doing.task}`;
+  label.textContent = t.awaitGo ? `Plan · waiting for your go-ahead · ${t.goal || ''}` : `${t.course ? 'Course' : 'Plan'} · ${done}/${all} · ${todoOpen || !doing ? t.goal || '' : '▶ ' + doing.task}`;
   const caret = document.createElement('span'); caret.className = 'todoCaret'; caret.textContent = todoOpen ? '▾' : '▸'; caret.setAttribute('aria-hidden', 'true');
   head.append(label, caret);
   head.onclick = () => { todoOpen = !todoOpen; try { localStorage.setItem('wbt.todoOpen', todoOpen ? '1' : '0'); } catch {} renderTodo(); el.querySelector('.todoGoal').focus(); };   // the new header keeps the keyboard focus
