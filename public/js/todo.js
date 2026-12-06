@@ -17,7 +17,7 @@ const todoNums = v => (Array.isArray(v) ? v : [v]).filter(x => x != null);
 // is `key` an answer this one steers (directly, or through earlier steers)?
 const steeredBy = (turn, key) => { for (let x = turn && (turn.steerOf || turn.steerBase), n = 0; x && n < 20; x = x.steerOf || x.steerBase, n++) if (x.key === key) return true; return false; };
 // which ops an answer may use: a side answer (or a drill) only adds what the learner asked to cover as well
-const todoPlans = turn => !(turn && turn.light && !turn.steersMain) && !(turn && turn.ownTab);
+const todoPlans = turn => !!(turn && turn.planStarter) || (!(turn && turn.light && !turn.steersMain) && !(turn && turn.ownTab));   // planStarter: the go-ahead that started a plan shown first marks it, even as a side answer (teacher.js)
 
 // the planning part of a {"todo":{…}} line, applied as it streams in; returns the progress part (to be queued) or null
 function todoPlan(turn, op) {
