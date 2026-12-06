@@ -164,7 +164,20 @@ function stHoldDone(why, resume = true) {
   dlog('super teacher: answered, the lesson plays on (' + why + ')'); setPaused(false);
 }
 // Z held while an answer is being read: it stops at the end of its sentence, and the next question goes on from there
+// ▶ while the Super Teacher reads: the learner chose the lesson. The reading stops at once and nothing more of it (or of
+// answers still waiting to be read) is read until they ask the Super Teacher again; that question goes on from where
+// it was cut (stCutReading returns it once)
+function stInterrupt() {
+  if (!stv.reading || !stv.readingItem) return false;
+  const item = stv.readingItem, r = stv.reading;
+  item.cut = r; item.interrupted = true; stv.cutByPlay = item;
+  for (const p of pops) if (p.board) for (const x of p.thread) if (x !== item && x.done && !x.readStarted && !x.ended && !x.handoff) x.ended = true;
+  r.stop();
+  dlog('super teacher: ▶ pressed while it read: its reading stops; the lesson plays (asking it again goes on from there)');
+  return true;
+}
 function stCutReading() {
+  if (stv.cutByPlay) { const item = stv.cutByPlay; stv.cutByPlay = null; return item; }
   if (!stv.reading || !stv.readingItem) return null;
   const item = stv.readingItem, r = stv.reading; item.cut = r; r.endAfterSentence();
   dlog('super teacher: Z held while reading: stops at the end of the sentence');
@@ -194,6 +207,7 @@ function stPop() {
 // ✕ on the Super Teacher's popup ends it: the answer streaming (closePop aborts it), its reading, the readings waiting.
 // A lesson Z paused stays paused (▶ plays it)
 function stClosed(p) {
+  stv.cutByPlay = null;
   for (const x of p.thread) x.ended = true;
   Voice.stopReading(); Voice.resumeReading();
   if (stv.hold) dlog('super teacher: closed: its answers end and the lesson stays paused');
@@ -201,4 +215,4 @@ function stClosed(p) {
   for (const x of p.thread) if (!x.done) { x.a = x.a || ''; x.done = true; }
 }
 // a session switch or reload: nothing of the last lesson's Super Teacher goes on
-function stReset() { stv.gen++; stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); Voice.resumeReading(); if (stv.open) { const o = stv.open; stv.gate = null; stv.open = null; o(); } }
+function stReset() { stv.cutByPlay = null; stv.gen++; stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); Voice.resumeReading(); if (stv.open) { const o = stv.open; stv.gate = null; stv.open = null; o(); } }

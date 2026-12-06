@@ -103,6 +103,10 @@ function placePop(p) {
   const wrap = $('#boardWrap').getBoundingClientRect(), sv = svg.getBoundingClientRect();
   const x = sv.left - wrap.left + (p.at[0] - camera.x) * camera.scale, y = sv.top - wrap.top + (p.at[1] - camera.y) * camera.scale;
   const w = p.el.offsetWidth, h = p.el.offsetHeight;
+  if (p.board && p.min) {   // the Super Teacher, minimised: docked in the bottom-right corner of the board, not on the drawings
+    p.el.style.left = Math.max(6, wrap.width - w - 14) + 'px'; p.el.style.top = Math.max(6, wrap.height - h - 14) + 'px';
+    return;
+  }
   p.el.style.left = clamp(x, 6, Math.max(6, wrap.width - w - 6)) + 'px';
   p.el.style.top = clamp(y, 6, Math.max(6, wrap.height - h - 6)) + 'px';
 }
