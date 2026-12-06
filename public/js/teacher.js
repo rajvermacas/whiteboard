@@ -177,13 +177,13 @@ function applyPlan(turn, plan, replay) {
   const t = lesson.todo, waiting = !!(t && t.awaitGo);
   // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
   const named = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean);
-  // the go-ahead for a plan shown first (planOutline): the ✅ chip or a short "yes, go ahead" (turn.goAhead, known before
-  // the answer), or the answer's own "go": true. It may come as a steer or a side answer (asked while the outline still
+  // the go-ahead for a plan shown first (planOutline): the ✅ chip (turn.goAhead, known before the answer), or the
+  // answer's own "go": true. It may come as a steer or a side answer (asked while the outline still
   // played), never from a drill on its own tab
   const big = depth === 'deep' || depth === 'course';
   const said = waiting && !turn.ownTab && (plan.go === true || !!turn.goAhead);
   const starts = said && big;
-  if (said && !big && !replay) { planGoAhead(t, ` with a ${depth} answer: the plan goes on by itself from its first task`); return null; }
+  if (said && !big && !replay) { turn.planParts = true; planGoAhead(t, ` with a ${depth} answer: the plan goes on by itself from its first task`); return null; }   // planParts: its own "new" list does not replace the plan
   if (!big) return null;
   if (waiting && !starts) { dlog('plan: a', depth, 'answer while the plan shown first waits: taught, the plan keeps waiting'); return null; }
   const course = depth === 'course' || (starts && !!t.asCourse);   // a course's outline stays a course
@@ -221,10 +221,10 @@ function applyPlan(turn, plan, replay) {
 // lesson's to-do list at once, waiting for the learner's go-ahead (list.awaitGo): until then the plan does not go on by
 // itself and the Continue chip offers "Go ahead". The answer that starts it plans deep or course with "go": true.
 // A revised outline (the learner changed it) replaces the list and waits again.
-// "Go ahead with the plan." (the ✅ chip) or a short yes while a plan shown first waits: the learner's go-ahead
+// the ✅ chip's question while a plan shown first waits: the app's own, certain go-ahead. A typed reply is judged by the
+// teacher, who answers it with "go": true when it is one (todo.js todoPrompt)
 const GO_AHEAD_Q = 'Go ahead with the plan.';
-const goAheadQ = q => !!(lesson && lesson.todo && lesson.todo.awaitGo) && (q === GO_AHEAD_Q || (String(q).trim().split(/\s+/).length <= 8
-  && /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|alright|great|perfect|fine|good|cool|haan|ha|theek hai|chalo)\b[\s,.!]*)*(?:go ahead|go on|continue|carry on|proceed|start|begin|let'?s (?:go|start|begin|do it)|do it|sounds good|looks good|go for it|teach (?:it|me|that)|shuru karo|aage badho)?[\s,.!]*(?:with (?:the|this|that|your) plan)?[\s,.!]*(?:please)?[\s.!]*$/i.test(String(q).trim()) && /\S/.test(q)));
+const goAheadQ = q => !!(lesson && lesson.todo && lesson.todo.awaitGo) && q === GO_AHEAD_Q;
 function planGoAhead(t, how) {
   delete t.awaitGo;
   if (t.asCourse) { t.course = true; delete t.asCourse; }
@@ -238,7 +238,7 @@ function planOutline(turn, plan, replay) {
   const list = lesson.todo;
   if (!list || list.by !== turn.key) return null;
   list.parts = parts; list.awaitGo = true;
-  if (plan.course === true) list.asCourse = true;   // a course's chapters: the go-ahead makes it a course (planGoAhead)
+  if (plan.course === true || parts.length > 6) list.asCourse = true;   // more topics than a deep lesson has parts (3-6): a course   // a course's chapters: the go-ahead makes it a course (planGoAhead)
   turn.planParts = true;
   dlog('plan: outline of', parts.length, 'topics: waits for the go-ahead');
   renderTodo(); saveSoon();
@@ -248,6 +248,8 @@ function planOutline(turn, plan, replay) {
 // the parts an answer's plan teaches are done once its lines have played: queued after them (a steer that cuts it drops this)
 // nothing said, nothing done
 function planDone(turn, run) {
+  // the ✅ go-ahead whose answer had no plan line: it still releases the plan, which then goes on by itself
+  if (turn.goAhead && lesson && lesson.todo && lesson.todo.awaitGo && turn.saidLines > 0) { turn.planParts = true; planGoAhead(lesson.todo, ' (its answer had no plan line): the plan goes on by itself'); }
   if (!(turn.planNow && turn.planNow.length && lesson && lesson.todo && turn.saidLines > 0)) return;
   // the lines this answer was expected to say (the same "go on" threshold sendQ uses): one that reached it, at once or
   // after the go-on, taught its whole plan and finishes every part as before. Only one still short after the go-on
@@ -334,7 +336,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
   const t0 = Date.now(), plan = await post('plan');
   const asked = plan.agent && plan.agent.use;
   dlog('web search plan:', `${plan.search ? (plan.exact ? 'exact facts' : 'search') : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent${plan.agent.repeat ? ' (second opinion: asked again)' : ''} asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
-  if (turn && plan.tab && openAskedTab(turn, clip(plan.tab, 40))) ownBoardNote(messages, turn, 'I asked for a new tab');
+  if (turn && plan.tab && !turn.goAhead && openAskedTab(turn, clip(plan.tab, 40))) ownBoardNote(messages, turn, 'I asked for a new tab');   // the go-ahead stays on its plan's board
   // asked again about the same thing: the agent gives a second opinion on the teacher's earlier answer
   if (asked && plan.agent.repeat) { const at = turn && turn.askCtx && turn.askCtx.at; noteSignal('again', at ? at.said[at.said.length - 1] : lineNow(), own); }
   if (asked) return { searched: false, agent: { ...agentModelFor(plan.agent, model, effort), mode: plan.agent.repeat ? 'second' : '' } };
