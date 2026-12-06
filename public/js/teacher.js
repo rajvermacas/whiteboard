@@ -458,6 +458,11 @@ async function sendQ(q, opts, opened) {
   // the go-ahead for a plan shown first stays on the board of that plan (it starts the lesson there)
   // the ✅ chip is the learner's certain go-ahead: the plan is released now, and this answer teaches it (its marks
   // count from its first line, whatever order the teacher writes its plan and marks in, also as a side answer)
+  // the plan's own question for a course chapter ("Continue the course with chapter N"): that answer teaches chapter N,
+  // so its marks count even if it leaves out its plan line (they were ignored and the course stopped with "no progress").
+  // A plan line, if it comes, decides as usual
+  const asksCh = turn.planAsk && lesson && lesson.todo && lesson.todo.course && /chapter (\d+)/.exec(q);
+  if (asksCh) { turn.depth = 'course'; turn.planNow = [Number(asksCh[1])]; }
   turn.goAhead = goAheadQ(q);
   turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);   // (before the chip's release below: its answer stays on the plan's board too)
   if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; if (lesson.todo.asCourse || lesson.todo.course) { const i = lesson.todo.items.findIndex(x => x.s === 'todo' || x.s === 'doing'); turn.depth = 'course'; turn.planNow = [i + 1]; } /* a course's go-ahead teaches its first chapter, with or without a plan line */ planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
