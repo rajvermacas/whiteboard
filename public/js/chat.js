@@ -281,6 +281,7 @@ $('#resumeX').onclick = () => { dlog('user: ✕ drop set-aside answer', lab(park
 
 let appPaused = false;   // the app paused it (a reload restore, or back from a side answer asked while paused), not the learner: Continue plays
 function setPaused(on) {
+  if (!on && stv.gate) { dlog('▶ while the Super Teacher reads: the lesson plays on when it has finished'); stGateWait().then(() => setPaused(false)); return; }   // one voice at a time (supert.js)
   if (!on) appPaused = false;
   if (on && pausedAt == null) { pausedAt = performance.now(); Voice.pause(); dlog('paused'); }
   else if (!on && pausedAt != null) {

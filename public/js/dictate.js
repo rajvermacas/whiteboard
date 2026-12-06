@@ -46,7 +46,7 @@ function dictateDown(via, mode = 'fork') {
   started.catch(e => {
     dlog('dictate: start failed', e.message);
     if (mic.started !== started || mic.state !== 'listening') return;   // an earlier hold's start; this hold's own path reports it
-    micShow('idle'); micReleasePause('start failed'); micNote(e.message, true);
+    micShow('idle'); micReleasePause('start failed'); if (mode === 'super') Voice.resumeReading(); micNote(e.message, true);
   });
 }
 async function dictateUp() {

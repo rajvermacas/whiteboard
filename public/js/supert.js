@@ -75,6 +75,7 @@ function stCompactSoon(msgs) {
   const L = lesson, st = stState(), live = st.thread.filter(x => !x.folded && x.a);
   const tok = x => tokensOf([{ role: 'user', content: x.q }, { role: 'assistant', content: x.a }]);
   const room = budget - (size - live.reduce((k, x) => k + tok(x), 0));   // what the conversation may take beside the lesson and board
+  if (room < budget * 0.2) { dlog('super teacher: compaction skipped: the lesson and board alone take most of the budget; the teacher\'s compaction shrinks the lesson'); return; }
   let cut = live.length, kept = 0;   // keep about COMPACT_KEEP of that room word for word, and at least the latest exchange
   while (cut > 0 && (kept < room * COMPACT_KEEP || cut === live.length)) { cut--; kept += tok(live[cut]); }
   const fold = live.slice(0, cut);
@@ -99,35 +100,46 @@ function stNote(q, a) { stState().notes.push({ q: clip(q, 300), a: clip(a.replac
 function stNotesPrompt() {
   const n = lesson && lesson.st && lesson.st.notes.filter(x => !x.folded);
   if (!n || !n.length) return '';
-  return `THE LEARNER ALSO ASKED THE SUPER TEACHER (a second tutor beside you who answers without drawing; build on what it explained, do not teach that again unless I ask):\n${n.map(x => `- Asked: “${x.q}” · It answered: “${x.a}”`).join('\n')}\nEND OF SUPER TEACHER NOTES\n\n`;
+  const older = n.length - 20;   // the latest 20 word for word; the teacher's compaction folds all of them into its summary
+  return `THE LEARNER ALSO ASKED THE SUPER TEACHER (a second tutor beside you who answers without drawing; build on what it explained, do not teach that again unless I ask)${older > 0 ? ` (${older} earlier exchange${older > 1 ? 's' : ''} not shown)` : ''}:\n${n.slice(-20).map(x => `- Asked: “${x.q}” · It answered: “${x.a}”`).join('\n')}\nEND OF SUPER TEACHER NOTES\n\n`;
 }
 
 // ---- voice: one at a time, and the lesson held by Z ----
-const stv = { gate: null, open: null, chain: Promise.resolve(), reading: null, readingItem: null, hold: 0, heldAt: null };
+const stv = { gate: null, open: null, chain: Promise.resolve(), reading: null, readingItem: null, hold: 0, heldAt: null, gen: 0 };
 async function stGateWait() { while (stv.gate) await stv.gate; }
 // read an answer aloud when its turn comes: the lesson's sentence ends first, a look-back playback pauses, and both
 // carry on afterwards. Readings queue behind each other; the popup's ✕ stops one (Voice.stopReading).
+// Resolves true once it was read, false if it was not (ended, steered before it began, or the voice failed).
 function stSpeak(p, item, ad) {
-  stv.chain = stv.chain.then(async () => {
-    if (!pops.includes(p) || item.ended) return;
-    stv.gate = new Promise(r => { stv.open = r; });
-    const look = scrub && scrub.playing && !isPaused() ? (setPaused(true), pausedAt) : null;
-    if (!isPaused() && Voice.speaking()) await within(narrationDone, 30000);   // the lesson's line is said to its end
-    dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
+  const g = stv.gen;
+  const live = () => g === stv.gen && pops.includes(p) && !item.ended;
+  const run = stv.chain.then(async () => {
+    if (!live()) return false;
+    let open; const gate = stv.gate = new Promise(r => { open = r; }); stv.open = open;
+    let look = null, ok = false;
     try {
+      if (scrub && scrub.playing && !isPaused()) { setPaused(true); look = pausedAt; }
+      if (!isPaused() && Voice.speaking()) await within(narrationDone, 30000);   // the lesson's line is said to its end
+      if (!live()) return false;   // ✕, a steer or another session meanwhile
+      dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
+      item.readStarted = true;
       const r = stv.reading = Voice.readAloud(readable(item.a), { keep: true }); stv.readingItem = item;
       await r.done;
-      if (item.cut) dlog('super teacher: reading stopped after', r.said().length, 'of', r.parts.length, 'sentences for the next question');
+      ok = !item.ended;
+      if (item.cut) dlog('super teacher: reading stopped after', r.heard(), 'of', r.parts.length, 'sentences for the next question');
     } catch (e) {
       dlog('super teacher: read aloud failed', String(e.message || e));
       const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); ad.after(n);
     } finally {
-      stv.reading = null; stv.readingItem = null;
-      const open = stv.open; stv.gate = null; stv.open = null; open();
+      if (stv.readingItem === item) { stv.reading = null; stv.readingItem = null; }
+      if (stv.gate === gate) { stv.gate = null; stv.open = null; }
+      open();
       if (look != null && pausedAt === look) setPaused(false);
     }
+    return ok;
   });
-  return stv.chain;
+  stv.chain = run.then(() => {}, () => {});
+  return run;
 }
 // Z let go with a question: the pause Z made (if any) is now the Super Teacher's to lift
 function stHoldTake(pause) { stv.hold++; if (pause != null) stv.heldAt = pause; }
@@ -152,9 +164,12 @@ function stCutReading() {
 function stSteerNote(item) {
   if (!item) return '';
   if (item.cut) {
-    const said = item.cut.parts.slice(0, Math.min(item.cut.parts.length, item.cut.said().length + 1)), left = item.cut.parts.slice(said.length);   // the sentence being said is finished first
-    return left.length ? `[I interrupted while your last answer was being read aloud, after “${clip(said[said.length - 1] || item.cut.parts[0], 200)}”. Not read yet: “${clip(left.join(' '), 600)}”. Answer this message, then carry on with what of the rest still matters, without repeating what was said.] ` : '';
+    const said = item.cut.parts.slice(0, item.cut.heard()), left = item.cut.parts.slice(said.length);   // the sentence being said is finished first
+    if (!left.length) return '';
+    return said.length ? `[I interrupted while your last answer was being read aloud, after “${clip(said[said.length - 1], 200)}”. Not read yet: “${clip(left.join(' '), 600)}”. Answer this message, then carry on with what of the rest still matters, without repeating what was said.] `
+      : `[I interrupted your last answer before any of it was read aloud; it is on my screen but I did not listen to it. Answer this message, then add only what of that answer still matters.] `;
   }
+  if (item.done) return `[I asked this before your last answer was read aloud; it is on my screen but I did not listen to it. Answer this message, then add only what of that answer still matters.] `;
   return `[I sent this while your last answer was still coming in; it is on my screen but was not read aloud. Answer this message, then add only what of that answer still matters.] `;
 }
 // the whole-board popup is the Super Teacher's: opened (or brought back) on the current tab
@@ -169,10 +184,10 @@ function stPop() {
 // A lesson Z paused stays paused (▶ plays it)
 function stClosed(p) {
   for (const x of p.thread) x.ended = true;
-  Voice.stopReading();
+  Voice.stopReading(); Voice.resumeReading();
   if (stv.hold) dlog('super teacher: closed: its answers end and the lesson stays paused');
   stv.hold = 0; stv.heldAt = null;
   for (const x of p.thread) if (!x.done) { x.a = x.a || ''; x.done = true; }
 }
 // a session switch or reload: nothing of the last lesson's Super Teacher goes on
-function stReset() { stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); if (stv.open) { stv.open(); stv.gate = null; stv.open = null; } }
+function stReset() { stv.gen++; stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); Voice.resumeReading(); if (stv.open) { const o = stv.open; stv.gate = null; stv.open = null; o(); } }

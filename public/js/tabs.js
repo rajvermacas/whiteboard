@@ -131,7 +131,7 @@ function closeTab(id) {
   if (!confirm(`Close the tab “${tabTitle(id)}”${gone.size > 1 ? ` and the ${gone.size - 1} tab${gone.size > 2 ? 's' : ''} opened from it` : ''}? Its drawings are removed.`)) return;
   if (gone.has(activeTab)) switchTabNow(tabs.get(id).parent || TAB_MAIN, 'close');
   for (const t of [...pendingHeld]) if (gone.has(t.tab)) { if (t.abort) t.abort.abort(); dropHeld(t); }
-  for (const p of pops.slice()) if (gone.has(p.tab)) closePop(p);
+  for (const p of pops.slice()) if (gone.has(p.tab)) { if (p.board) { p.tab = activeTab; showTabPops(); } else closePop(p); }   // the Super Teacher stays: it moves to the tab shown now
   for (const gid of gone) { const g = tabs.get(gid); if (g) { g.layer.remove(); tabs.delete(gid); } }   // dropHeld may have removed an empty one
   dlog('tab: closed', gone.size, 'tab(s)');
   renderTabs(); renderBadges(); renderChat(); saveSoon();

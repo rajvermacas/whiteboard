@@ -48,8 +48,9 @@ document.addEventListener('pointerdown', e => {
 // ids: the drawings it is about; none = the whole board (one such popup per tab, opened at `at`, a board position)
 function openAskPop(ids, at) {
   const board = !ids.length;
-  const key = activeTab + ':' + (board ? '*board*' : [...ids].sort().join(','));   // ids are per tab
+  const key = board ? '*board*' : activeTab + ':' + [...ids].sort().join(',');   // ids are per tab; the Super Teacher is one for the lesson
   const had = pops.find(p => p.key === key);
+  if (had && had.tab !== activeTab) { had.tab = activeTab; had.at = at || boardPoint(...popSpot($('#boardWrap'))); showTabPops(); }   // the Super Teacher comes to this tab
   if (had) { expandPop(had); return; }
   const names = ids.map(nameOf);
   const el = document.createElement('div'); el.className = 'askPop'; el.setAttribute('role', 'dialog');
@@ -227,9 +228,11 @@ async function askQuick(p, q, opts = {}) {
     const cut = stCutReading();
     if (p.abort && prev && !prev.done) { prev.steered = true; p.abort.abort(); p.abort = null; steer = stSteerNote(prev); dlog('super teacher: steered while its answer was streaming'); }
     else if (cut) steer = stSteerNote(cut);
+    else if (prev && prev.done && prev.a && !prev.readStarted && !prev.ended && !parseHandoff(prev.a)) { prev.ended = true; steer = stSteerNote(prev); dlog('super teacher: steered before its last answer was read: that one is not read'); }
   }
   const item = { q, a: '', z: !!opts.z, toJSON() { return { q: this.q, a: this.a, folded: this.folded || undefined }; } }; p.thread.push(item);
-  if (p.board && !item.z && stv.hold) { item.z = true; stHoldTake(null); }   // typed while a Z question is waiting: the lesson waits for this one too
+  if (p.board && !item.z && stv.hold) { item.z = true; stHoldTake(null); }
+  if (p.board) saveSoon();   // the question is in the session at once (a reload while it streams keeps it)   // typed while a Z question is waiting: the lesson waits for this one too
   log.hidden = false;
   const qd = document.createElement('div'); qd.className = 'apQ'; qd.textContent = q; log.appendChild(qd);
   const ad = document.createElement('div'); ad.className = 'apA thinking'; ad.innerHTML = '<span class="apDots">thinking<i>.</i><i>.</i><i>.</i></span>'; log.appendChild(ad);
@@ -264,7 +267,7 @@ async function askQuick(p, q, opts = {}) {
     dlog(p.board ? 'super teacher: answered in' : 'ask popup: answered in', Math.round(performance.now() - t0), 'ms,', item.a.length, 'chars');
     if (p.board) {
       if (h) { if (item.z) stHoldDone('handed to the teacher, whose answer plays when it is ready', false); }
-      else if (item.a.trim()) { stNote(q, item.a); saveSoon(); stSpeak(p, item, ad).then(() => { if (item.z) stHoldDone('read aloud'); }); }
+      else if (item.a.trim()) { stNote(q, item.a); saveSoon(); stSpeak(p, item, ad).then(ok => { if (item.z) stHoldDone(ok ? 'read aloud' : item.ended ? 'not read' : 'could not read it aloud: the lesson stays paused', ok || item.ended); }); }
       else if (item.z) stHoldDone('no answer', false);
     }
   } catch (e) {

@@ -87,6 +87,7 @@ async function runQueue() {
         const w0 = Date.now();
         await within(narrationDone, 45000);
         if (Date.now() - w0 > 44000 && !isPaused()) dlog('narration wait timed out; continuing');
+        await stGateWait();   // the Super Teacher started reading while this line waited for the last one (supert.js)
         if (it.run && it.run.gen !== gen) continue;
         const guard = psleep(100000);
         // the sentence is still being turned into speech (Maya can take seconds): said under the answer after 0.4 s

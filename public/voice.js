@@ -398,12 +398,13 @@ window.Voice = (() => {
         src.buffer = buf; src.connect(ctxRa.destination);
         // the fallback end counts the context's own clock, which stands still while the reading is paused (Z held)
         const t0 = ctxRa.currentTime;
+        me.playing = true;
         await new Promise(r => { me.wake = r; src.onended = r; const end = () => { if (ctxRa.currentTime - t0 >= buf.duration + 1.5) r(); else me.tm = setTimeout(end, 500); }; me.tm = setTimeout(end, 500); src.start(0); });
         clearTimeout(me.tm);
-        me.n = i + 1;
+        me.n = i + 1; me.playing = false;
       }
     })().finally(() => { if (raCur === me) raCur = null; });
-    return { done: me.done, stop: me.stop, endAfterSentence: () => { me.end = true; me.halt(null); }, said: () => parts.slice(0, me.n), parts };
+    return { done: me.done, stop: me.stop, endAfterSentence: () => { me.end = true; me.halt(null); }, said: () => parts.slice(0, me.n), heard: () => me.n + (me.playing ? 1 : 0), parts };   // heard: said, or being said now
   }
   // from a click or key press: makes the reading context now, so a reading started later (the Super Teacher's answer
   // once it arrives) may sound in Safari
