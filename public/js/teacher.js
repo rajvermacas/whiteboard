@@ -170,7 +170,10 @@ const shapeOf = turn => turn.depth || ((((turn.light && !turn.steersMain) || tur
 // the Continue chip and the plan going on by itself all follow one plan. Returns the progress op for the part it
 // starts with (queued in stream order); the parts it teaches are marked done once all its lines have played (send).
 function applyPlan(turn, plan, replay) {
-  const depth = ['quick', 'explain', 'deep', 'course', 'suggest', 'outline'].includes(plan.depth) ? plan.depth : 'explain';
+  const asked = ['quick', 'explain', 'deep', 'course', 'suggest', 'outline'].includes(plan.depth) ? plan.depth : 'explain';
+  // the ✅ chip's answer to a course teaches its chapter as a course, whatever depth it names (sendQ preset it)
+  const chipCourse = !!(turn.goAheadList && lesson.todo && lesson.todo.id === turn.goAheadList && lesson.todo.course && asked !== 'outline');
+  const depth = chipCourse ? 'course' : asked;
   turn.depth = depth;
   dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160), plan.go === true ? '· starts the waiting plan' : '');
   if (depth === 'outline') return planOutline(turn, plan, replay);
@@ -455,7 +458,7 @@ async function sendQ(q, opts, opened) {
   // count from its first line, whatever order the teacher writes its plan and marks in, also as a side answer)
   turn.goAhead = goAheadQ(q);
   turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);   // (before the chip's release below: its answer stays on the plan's board too)
-  if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; if (lesson.todo.asCourse || lesson.todo.course) { turn.depth = 'course'; turn.planNow = [1]; } /* a course's go-ahead teaches chapter 1, with or without a plan line */ planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
+  if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; if (lesson.todo.asCourse || lesson.todo.course) { const i = lesson.todo.items.findIndex(x => x.s === 'todo' || x.s === 'doing'); turn.depth = 'course'; turn.planNow = [i + 1]; } /* a course's go-ahead teaches its first chapter, with or without a plan line */ planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
   // while a plan shown first waits, a question stays on its board: a typed reply may be its go-ahead (the teacher
   // decides that only in its answer), and the plan is taught where it was shown
   if ((opts.aside || opts.side) && !into && !opts.steer && !turn.planWaits && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
