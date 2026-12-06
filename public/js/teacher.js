@@ -454,10 +454,10 @@ async function sendQ(q, opts, opened) {
   // the ✅ chip is the learner's certain go-ahead: the plan is released now, and this answer teaches it (its marks
   // count from its first line, whatever order the teacher writes its plan and marks in, also as a side answer)
   turn.goAhead = goAheadQ(q);
-  if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
+  turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);   // (before the chip's release below: its answer stays on the plan's board too)
+  if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; if (lesson.todo.asCourse || lesson.todo.course) { turn.depth = 'course'; turn.planNow = [1]; } /* a course's go-ahead teaches chapter 1, with or without a plan line */ planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
   // while a plan shown first waits, a question stays on its board: a typed reply may be its go-ahead (the teacher
   // decides that only in its answer), and the plan is taught where it was shown
-  turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);
   if ((opts.aside || opts.side) && !into && !opts.steer && !turn.planWaits && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
   renderChips(); saveSoon();
 
