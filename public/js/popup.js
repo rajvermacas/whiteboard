@@ -301,9 +301,15 @@ async function askQuick(p, q, opts = {}) {
 let speakingBtn = null;
 function addSpeakBtn(p, ad, text) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'apSpeak';
+  // the Super Teacher reading this answer by itself (supert.js stSpeak): the button shows it plays, and pauses / resumes it
+  let auto = null;
+  const autoShow = () => { const t = auto.paused ? 'Resume reading' : 'Pause reading'; b.textContent = auto.paused ? '▶' : '⏸'; b.title = t; b.setAttribute('aria-label', t); };
+  b.autoRead = () => { auto = { paused: false }; speakingBtn = b; p.el.classList.add('reading'); b.classList.add('on'); autoShow(); };
+  b.autoDone = () => { const a = auto; auto = null; if (a && a.paused) Voice.resumeReading(); idle(); };   // a paused reading that ended (✕, ▶ on the lesson) leaves nothing on hold
   const idle = () => { b.textContent = '🔊'; b.title = 'Read aloud'; b.setAttribute('aria-label', 'Read aloud'); b.classList.remove('on'); if (speakingBtn === b) speakingBtn = null; if (!p.el.querySelector('.apSpeak.on')) p.el.classList.remove('reading'); };
   idle();
   b.onclick = async () => {
+    if (auto) { auto.paused = !auto.paused; if (auto.paused) Voice.pauseReading(); else Voice.resumeReading(); autoShow(); dlog('super teacher: reading', auto.paused ? 'paused' : 'resumed', 'from its button'); return; }
     if (b.classList.contains('on')) { dlog('ask popup: read aloud stopped'); Voice.stopReading(); return; }
     if (speakingBtn) Voice.stopReading();
     if (Voice.speaking() || streamingLive() || queueRunning) setPaused(true);

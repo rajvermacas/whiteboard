@@ -116,7 +116,7 @@ function stSpeak(p, item, ad) {
   const run = stv.chain.then(async () => {
     if (!live()) return false;
     let open; const gate = stv.gate = new Promise(r => { open = r; }); stv.open = open;
-    let look = null, ok = false;
+    let look = null, ok = false, btn = null;
     try {
       if (scrub && scrub.playing && !isPaused()) { setPaused(true); look = pausedAt; }
       // the lesson's line is said to its end. Real time, not the lesson clock (which stands still while paused, so a
@@ -133,6 +133,8 @@ function stSpeak(p, item, ad) {
       dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
       item.readStarted = true;
       const r = stv.reading = Voice.readAloud(readable(item.a), { keep: true }); stv.readingItem = item;
+      const nb = ad.nextElementSibling; btn = nb && nb.classList.contains('apSpeak') && nb.autoRead ? nb : null;
+      if (btn) btn.autoRead();   // its button shows ⏸ while it reads (click: pause / resume)
       await r.done;
       ok = !item.ended;
       if (item.cut) dlog('super teacher: reading stopped after', r.heard(), 'of', r.parts.length, 'sentences for the next question');
@@ -140,6 +142,7 @@ function stSpeak(p, item, ad) {
       dlog('super teacher: read aloud failed', String(e.message || e));
       const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); ad.after(n);
     } finally {
+      if (btn) btn.autoDone();
       if (stv.readingItem === item) { stv.reading = null; stv.readingItem = null; }
       if (stv.gate === gate) { stv.gate = null; stv.open = null; }
       open();
