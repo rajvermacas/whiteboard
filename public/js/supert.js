@@ -124,7 +124,11 @@ function stSpeak(p, item, ad) {
       // steer or another session (live()). At most 30 s
       // (lineStarting: a lesson line already past the gate whose voice is still being made: it sounds first, then this)
       // (no cap while it is being made: Voice.play bounds that itself, and its audio would sound under this reading)
-      for (const t0 = Date.now(); live() && !isPaused() && (lineStarting || (Voice.speaking() && Date.now() - t0 < 30000));) await sleep(150);
+      // (the 30 s for a line that is sounding count from when it began to sound)
+      for (let t0 = Date.now(); live() && !isPaused(); await sleep(150)) {
+        if (lineStarting && lineStarting.gen === gen) { t0 = Date.now(); continue; }
+        if (!Voice.speaking() || Date.now() - t0 >= 30000) break;
+      }
       if (!live()) return false;   // ✕, a steer or another session meanwhile
       dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
       item.readStarted = true;
@@ -171,8 +175,8 @@ function stSteerNote(item) {
   if (item.cut) {
     const said = item.cut.parts.slice(0, item.cut.heard()), left = item.cut.parts.slice(said.length);   // the sentence being said is finished first
     if (!left.length) return '';
-    return said.length ? `[I interrupted while your last answer was being read aloud, after “${clip(said[said.length - 1], 200)}”. Not read yet: “${clip(left.join(' '), 600)}”. Answer this message, then carry on with what of the rest still matters, without repeating what was said.] `
-      : `[I interrupted your last answer before any of it was read aloud; it is on my screen but I did not listen to it. Answer this message, then add only what of that answer still matters.] `;
+    return said.length ? `[I interrupted while your answer to “${clip(item.q, 80)}” was being read aloud, after “${clip(said[said.length - 1], 200)}”. Not read yet: “${clip(left.join(' '), 600)}”. Answer this message, then carry on with what of the rest still matters, without repeating what was said.] `
+      : `[I interrupted your answer to “${clip(item.q, 80)}” before any of it was read aloud; it is on my screen but I did not listen to it. Answer this message, then add only what of that answer still matters.] `;
   }
   if (item.done) return `[I asked this before your last answer was read aloud; it is on my screen but I did not listen to it. Answer this message, then add only what of that answer still matters.] `;
   return `[I sent this while your last answer was still coming in; it is on my screen but was not read aloud. Answer this message, then add only what of that answer still matters.] `;
