@@ -267,12 +267,13 @@ function planDone(turn, run) {
   const last = Number(m.doing != null ? m.doing : m.done.length ? Math.max(...m.done.map(Number)) : NaN);
   const on = turn.planNow.includes(last) ? last : Math.min(...turn.planNow);
   const done = !short ? turn.planNow
-    : turn.planNow.length === 1 ? []   // still short: the chapter is not done
+    : turn.planNow.length === 1 ? m.done.filter(k => Number(k) === turn.planNow[0]).map(Number)   // still short: the chapter is done only if the teacher marked it done itself
     : turn.planNow.filter(n => n === on || m.done.some(k => Number(k) === n));
   if (done.length < turn.planNow.length) dlog('plan: this answer taught parts', done.join(',') || 'none', 'of', turn.planNow.join(','), '· the rest stay to teach');
-  // a short single part (a course chapter) is reopened even when the teacher already marked it done itself: planDone's
-  // call wins, or the course would start the next chapter over an unfinished one (todo.js applies "reopen")
-  const pr = todoPlan(turn, short && turn.planNow.length === 1 ? { done, doing: on, reopen: true } : { done }); if (pr) enqueue({ todo: pr, turn, run });
+  // a short single part (a course chapter) the teacher did not mark done stays "doing" (todo.js applies "reopen"); one it
+  // marked done itself is done: the teacher knows what it taught, and overruling it re-asked the same chapter until the
+  // plan stopped with "no progress"
+  const pr = todoPlan(turn, short && turn.planNow.length === 1 && !done.length ? { done, doing: on, reopen: true } : { done }); if (pr) enqueue({ todo: pr, turn, run });
 }
 // the spoken lines a planned answer was expected to say (the "go on" threshold): one still under 3/4 of them is clearly
 // short, one a line short of it is a complete answer. sendQ and a reload's continuation both judge with this, so the
