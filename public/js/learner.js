@@ -1,13 +1,19 @@
 // The learner profile: the teacher's own notes on how this learner learns, kept across every lesson (server
 // learner/profile.json), so each lesson is taught the way they learn best and the notes grow with them.
-// Once an answer has played to its end and the lesson holds enough new evidence since the notes last took it in (new
-// questions, steers, hard spots from memory.js noteSignal, questions to the Super Teacher), the model rewrites the notes
-// with it, in the background; a second, separate model call reviews that rewrite (passes or corrects it) before it
-// is saved. Every question carries the notes (prompt.js historyPrompt). A failed or clashing update
-// changes nothing and is tried again after the next answer.
-// What the notes have taken in: each chat message and Super Teacher note gets .learnt; lesson.learntAt is the time of the last signal taken in.
-let learnBusy = null;
-const LEARN_MIN_QS = 2;   // new questions before the notes are updated (one is enough with a hard spot)
+// After an answer has played to its end, when the open lesson holds enough new evidence since the notes last took it in
+// (new questions, steers, hard spots from memory.js noteSignal, questions to the Super Teacher), the model rewrites the
+// notes with it, in the background; a second, separate model call reviews that rewrite (passes or corrects it) before
+// it is saved. Then any other session with evidence not taken in yet (left before its update ran) is taken in, one at a
+// time. Every question carries the notes (prompt.js historyPrompt). A failed or clashing update changes nothing and is
+// tried again after the next answer. How far each session has been taken in lives on the server with the notes
+// (profile.json taken), so switching sessions never cancels an update and nothing is taken in twice. Only questions with
+// a time (asked since the profile began, teacher.js userMsg.at) count: older sessions never feed it.
+let learnBusy = null, learnAgain = false, learnStampLast = 0;
+const learnFailed = new Map();   // session id → when its update last failed: skipped for LEARN_RETRY_MS, so one bad session does not fail every answer
+const LEARN_RETRY_MS = 10 * 60 * 1000;
+// the time stamped on a question, hard spot or Super Teacher question: never the same twice, so "after" is never ambiguous
+function learnStamp() { learnStampLast = Math.max(Date.now(), learnStampLast + 1); return learnStampLast; }
+const LEARN_MIN_QS = 2;   // new questions in the open lesson before its notes are updated (one is enough with a hard spot)
 // the notes' six headings, the same for the writer, its review and the check of a correction
 const LEARN_HEADINGS = ['HOW THEY LEARN BEST', 'WHAT THEY FIND HARD, AND WHY', 'WHAT CLEARED IT UP', 'WHAT THEY KNOW', 'HABITS', 'HOW TO TEACH THEM'];
 const LEARN_SYSTEM = `You keep a whiteboard teacher's notes on one learner, built up across all of their lessons, so that every next lesson is taught the way this learner learns best. You get the notes so far and what happened in a lesson since they were last updated: the learner's questions and steers, what the teacher said, and what the learner did (looked back at a line, slowed the lesson down at it, said it was unclear, asked again for a second opinion, asked the Super Teacher, a second tutor). Rewrite the notes with this lesson taken in. Plain text under these headings, in this order:
@@ -28,59 +34,118 @@ const LEARN_REVIEW = `Now review the notes you just wrote, as a careful second r
 Reply with the verdict on the first line, nothing before it. If the notes pass, reply with just: OK
 Otherwise the line CORRECTED, then the corrected notes in full under the same six headings, then nothing else.`;
 
-// what this lesson holds that the notes have not taken in yet
-function learnEvidence(L) {
-  // the plan's own "teach the next task" questions are the app's, not the learner's (teacher.js userMsg.auto)
-  const msgs = histMsgs().filter(m => !m.learnt && !m.auto), sigs = (L.signals || []).filter(x => x.at > (L.learntAt || 0)), notes = ((L.st && L.st.notes) || []).filter(x => !x.learnt);
-  return { msgs, sigs, notes, qs: msgs.filter(m => m.role === 'user').length + notes.length };
+// what a session (d: { session, topic, chat, signals, notes }) holds that the notes have not taken in since `taken`,
+// counting only from its first timed question; the oldest first, up to the budget (the rest goes in the next update).
+// upTo: how far this update takes it in
+function learnEvidence(d, taken) {
+  // timed: a question with a time (the plan's own "teach the next task" questions too, so their answers are bounded like
+  // any other; they show as the plan going on, not as the learner's words, and do not count as questions)
+  const timed = m => m.role === 'user' && Number.isFinite(m.at);
+  const fresh = [...d.chat.filter(m => timed(m) && !m.auto).map(m => m.at), ...d.notes.filter(x => Number.isFinite(x.at)).map(x => x.at)];
+  if (!fresh.length) return null;
+  const since = Math.max(Number(taken) || 0, Math.min(...fresh) - 1);
+  const said = m => m.auto ? '(THE LESSON PLAN WENT ON TO ITS NEXT PART)' : m.role === 'user' ? transcriptLine(m) : clip(transcriptLine(m), 1200);
+  const first = d.chat.findIndex(m => timed(m) && m.at > since);
+  let all = first < 0 ? [] : d.chat.slice(first).filter(m => m.role === 'user' || m.role === 'assistant');
+  // only finished exchanges: the window ends before the first question whose answer (the first teacher message after
+  // it) is still being answered or played in this page (d.live); an answer that failed, was dropped or outlived a
+  // reload is as finished as it will get
+  const open = all.findIndex((m, i) => { if (!timed(m)) return false; const a = all.slice(i + 1).find(x => x.role === 'assistant'); return !!a && d.live.has(a); });
+  if (open >= 0) all = all.slice(0, open);
+  let room = 40000, n = 0;
+  while (n < all.length) { const k = said(all[n]).length + 2; if (k > room && n) break; room -= k; n++; }
+  // a cut falls just before a question, so an answer is never split from the next part (back to the last question that
+  // fits; if even the first question and its answer do not fit, that whole exchange goes)
+  if (n < all.length) { let k = n; while (k > 0 && !timed(all[k])) k--; if (!k) { k = n; while (k < all.length && !timed(all[k])) k++; } n = k; }
+  const msgs = all.slice(0, n), rest = d.chat.slice(first < 0 ? d.chat.length : first).filter(m => timed(m) && !msgs.includes(m));
+  const cut = rest[0], till = cut ? cut.at : Infinity;   // hard spots and Super Teacher questions after it wait for it
+  const sigs = d.signals.filter(x => x.at > since && x.at < till), notes = d.notes.filter(x => Number.isFinite(x.at) && x.at > since && x.at < till);
+  const upTo = Math.max(0, ...msgs.filter(timed).map(m => m.at), ...sigs.map(x => x.at), ...notes.map(x => x.at));
+  const qs = msgs.filter(m => m.role === 'user' && !m.auto).length + notes.length;
+  if (!msgs.length && !notes.length) return null;   // nothing finished to take in (hard spots alone wait for the next exchange)
+  const text = `LESSON: "${d.topic || 'Untitled'}"${cut ? ' (its earlier part; the rest comes in the next update)' : ''}\n\n${msgs.map(m => clip(said(m), 40000)).join('\n\n')}`
+    + (sigs.length ? `\n\nWHAT THE LEARNER DID:\n${sigs.map(x => `- ${x.k === 'lookback' ? 'looked back at' : x.k === 'slower' ? 'slowed the lesson down at' : x.k === 'again' ? `asked again (“${x.q}”) at` : `said it was unclear (“${x.q}”) at`} “${x.line}”`).join('\n')}` : '')
+    + (notes.length ? `\n\nTHE LEARNER ASKED THE SUPER TEACHER:\n${notes.map(x => `- “${x.q}” · it answered: “${clip(x.a, 400)}”`).join('\n')}` : '');
+  return { msgs, sigs, notes, qs, upTo, text };
 }
+const learnOf = (id, topic, chatList, L, live = new Set()) => ({ session: id, topic, chat: chatList, signals: (L && L.signals) || [], notes: (L && L.st && L.st.notes) || [], live });
+// the open lesson's answers still being answered or played: the live one, the set-aside ones, those with lines queued
+const learnLive = () => new Set([liveTurn, parked && parked.turn, ...forks.map(f => f.turn), ...queue.map(x => x.turn)].filter(t => t && t.msg && !t.msg.done).map(t => t.msg));
+
+// after an answer (teacher.js) and when a session opens (timeline.js applySession): the open lesson, if it has enough
+// new evidence, then every other session with evidence left over. One run at a time; a call meanwhile runs it again after
 function learnSoon() {
-  if (!lesson || learnBusy) return;
-  const L = lesson, ev = learnEvidence(L);
-  if (ev.qs < LEARN_MIN_QS && !(ev.qs && ev.sigs.length)) return;
-  const said = m => m.role === 'user' ? transcriptLine(m) : clip(transcriptLine(m), 1200);
-  // the newest messages that fit; older ones stay not taken in, for the next update
-  // (the newest always goes, cut to the budget if it alone is longer)
-  let room = 40000, from = ev.msgs.length;
-  while (from > 0) { const n = said(ev.msgs[from - 1]).length + 2; if (n > room && from < ev.msgs.length) break; room -= n; from--; }
-  const msgs = ev.msgs.slice(from);
-  const text = `LESSON: "${L.topic || 'Untitled'}"${msgs.length < ev.msgs.length ? ` (its newest part; the rest comes in the next update)` : ''}\n\n${msgs.map(m => clip(said(m), 40000)).join('\n\n')}`
-    + (ev.sigs.length ? `\n\nWHAT THE LEARNER DID:\n${ev.sigs.map(x => `- ${x.k === 'lookback' ? 'looked back at' : x.k === 'slower' ? 'slowed the lesson down at' : x.k === 'again' ? `asked again (“${x.q}”) at` : `said it was unclear (“${x.q}”) at`} “${x.line}”`).join('\n')}` : '')
-    + (ev.notes.length ? `\n\nTHE LEARNER ASKED THE SUPER TEACHER:\n${ev.notes.map(x => `- “${x.q}” · it answered: “${clip(x.a, 400)}”`).join('\n')}` : '');
-  const model = settings.model, t0 = Date.now();
-  dlog('learner profile: taking in', msgs.length + (msgs.length < ev.msgs.length ? ' of ' + ev.msgs.length : ''), 'messages,', ev.sigs.length, 'hard spots,', ev.notes.length, 'Super Teacher questions of', JSON.stringify(L.topic));
-  const same = () => lesson && lesson.session === L.session;   // (a rename makes a new lesson object of the same session)
+  if (!lesson) return;
+  if (learnBusy) { learnAgain = true; return; }
+  const open = learnOf(lesson.session, lesson.topic, chat.slice(), lesson, learnLive());
+  // each session on its own: one that fails is reported, left for LEARN_RETRY_MS, and the others still go
+  const one = async (id, topic, run) => {
+    if (Date.now() - (learnFailed.get(id) || 0) < LEARN_RETRY_MS) return;
+    try { await run(); learnFailed.delete(id); }
+    catch (e) {
+      learnFailed.set(id, Date.now()); learnStatus(null);
+      const why = String(e && e.message || e); dlog('learner profile: update from', JSON.stringify(topic), 'failed (tried again in 10 minutes):', why);
+      if (!lesson || id !== lesson.session) { learnStatus('failed', topic, why); return; }   // not the lesson on screen (left behind, or left meanwhile): the header label says so, no chat note   // a session left behind: the header label says so, no chat note
+      bubble({ role: 'system', text: `Could not update what the teacher knows about how you learn from “${topic || 'Untitled'}” (${why}). It is tried again in 10 minutes.` });
+    }
+  };
   learnBusy = (async () => {
-    const cur = await fetch('/api/learner').then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
-    const messages = [
-      { role: 'system', content: LEARN_SYSTEM },
-      { role: 'user', content: `THE NOTES SO FAR:\n${cur.profile || '(none yet: this is the first lesson they take in)'}\n\nWHAT HAPPENED SINCE:\n${text}` }];
-    const ask = () => quickText(model, L.session + '-learn', messages, AbortSignal.timeout(300000));
-    const reply = String(await ask() || '').trim() || String(await ask() || '').trim();   // tried once more if it came back empty
-    // the notes start at their first heading (a preamble or an opening fence is not part of them; nor a closing fence at the end)
-    const unfenced = learnUnwrap(reply.split('\n')).join('\n'), start = unfenced.search(learnHead(0));
-    const draft = (start < 0 ? unfenced : unfenced.slice(start)).replace(/\n\s*```\s*$/, '').trim();
-    if (!draft) throw new Error('the model wrote no notes');
-    learnCheck(draft, cur.profile, 'the notes the model wrote');   // before paying for the review
-    if (!same()) throw new Error('another lesson was opened meanwhile');
-    const verdict = await learnReview(model, L, messages, draft);
-    // a correction may not gut the draft either: measured against the longer of the draft and the old notes
-    const profile = verdict === 'OK' ? draft : learnCheck(verdict, draft.length > (cur.profile || '').length ? draft : cur.profile, "the review's corrected notes");
-    // another lesson opened meanwhile: its save already went without these marks, so nothing is written (asked again there)
-    if (!same()) throw new Error('another lesson was opened meanwhile');
-    const r = await fetch('/api/learner', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, base: cur.updatedAt }) });
-    if (!r.ok) throw new Error(r.status === 409 ? 'the notes were updated meanwhile (another window)' : r.status === 404 ? 'the server is older than this page: restart it (npm start)' : 'http ' + r.status);
-    for (const m of [...msgs, ...ev.notes]) m.learnt = true;
-    if (ev.sigs.length) for (const x of new Set([L, same() ? lesson : L])) x.learntAt = ev.sigs[ev.sigs.length - 1].at;
-    saveSoon();
-    const doc = await r.json();
-    if (learnHist && learnHist.session === L.session) { learnHist.profile = doc.profile; learnHist.profileAt = doc.updatedAt; }
-    dlog('learner profile: updated in', Math.round((Date.now() - t0) / 1000) + 's,', doc.profile.length, 'chars');
-  })().catch(e => {
-    const why = String(e && e.message || e); dlog('learner profile: update failed (tried again after the next answer):', why);
-    if (same()) bubble({ role: 'system', text: `Could not update what the teacher knows about how you learn (${why}). It is tried again after the next answer.` });
-  })
-    .finally(() => { learnBusy = null; });
+    await one(open.session, open.topic, () => learnRun(open, ev => ev.qs >= LEARN_MIN_QS || (ev.qs && ev.sigs.length)));
+    let list = [];
+    await one('pending', 'the sessions left behind', async () => {
+      const r = await fetch('/api/learner/pending?exclude=' + encodeURIComponent(open.session));
+      if (!r.ok) throw new Error(r.status === 404 ? 'the server is older than this page: restart it (npm start)' : 'http ' + r.status);
+      list = (await r.json()).sessions;
+    });
+    for (const p of list) await one(p.id, p.topic, async () => {
+      const f = await fetch('/api/sessions/' + encodeURIComponent(p.id));
+      if (!f.ok) throw new Error('http ' + f.status + ' reading the session');
+      const d = await f.json();
+      await learnRun(learnOf(p.id, d.lesson && d.lesson.topic, Array.isArray(d.chat) ? d.chat : [], d.lesson), ev => true);   // a session left behind: whatever it has (even only the plan going on, so it is never left pending)
+    });
+  })().finally(() => { learnBusy = null; if (learnAgain) { learnAgain = false; learnSoon(); } });
+}
+
+// one session's update: its evidence since the notes last took it in, if `enough`, rewritten into the notes, reviewed,
+// checked and saved with how far it was taken in
+async function learnRun(d, enough) {
+  const cur = await fetch('/api/learner').then(r => { if (!r.ok) throw new Error(r.status === 404 ? 'the server is older than this page: restart it (npm start)' : 'http ' + r.status); return r.json(); });
+  if (!cur.taken || typeof cur.taken !== 'object') throw new Error('the server is older than this page: restart it (npm start)');
+  const ev = learnEvidence(d, cur.taken[d.session]);
+  if (!ev || !ev.upTo || !enough(ev)) return;
+  const model = settings.model, t0 = Date.now();
+  dlog('learner profile: taking in', ev.msgs.length, 'messages,', ev.sigs.length, 'hard spots,', ev.notes.length, 'Super Teacher questions of', JSON.stringify(d.topic));
+  learnStatus('busy', d.topic);
+  const messages = [
+    { role: 'system', content: LEARN_SYSTEM },
+    { role: 'user', content: `THE NOTES SO FAR:\n${cur.profile || '(none yet: this is the first lesson they take in)'}\n\nWHAT HAPPENED SINCE:\n${ev.text}` }];
+  const ask = () => quickText(model, d.session + '-learn', messages, AbortSignal.timeout(300000));
+  const reply = String(await ask() || '').trim() || String(await ask() || '').trim();   // tried once more if it came back empty
+  // the notes start at their first heading (a preamble or an opening fence is not part of them; nor a closing fence at the end)
+  const unfenced = learnUnwrap(reply.split('\n')).join('\n'), start = unfenced.search(learnHead(0));
+  const draft = (start < 0 ? unfenced : unfenced.slice(start)).replace(/\n\s*```\s*$/, '').trim();
+  if (!draft) throw new Error('the model wrote no notes');
+  learnCheck(draft, cur.profile, 'the notes the model wrote');   // before paying for the review
+  const verdict = await learnReview(model, d.session, messages, draft);
+  // a correction may not gut the draft either: measured against the longer of the draft and the old notes
+  const profile = verdict === 'OK' ? draft : learnCheck(verdict, draft.length > (cur.profile || '').length ? draft : cur.profile, "the review's corrected notes");
+  const r = await fetch('/api/learner', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile, base: cur.updatedAt, session: d.session, upTo: ev.upTo }) });
+  if (!r.ok) throw new Error(r.status === 409 ? 'the notes were updated meanwhile (another window)' : r.status === 404 ? 'the server is older than this page: restart it (npm start)' : 'http ' + r.status);
+  const doc = await r.json();
+  if (learnHist) { learnHist.profile = doc.profile; learnHist.profileAt = doc.updatedAt; }   // one profile for every session
+  dlog('learner profile: updated from', JSON.stringify(d.topic), 'in', Math.round((Date.now() - t0) / 1000) + 's,', doc.profile.length, 'chars');
+  learnStatus('done', d.topic);
+}
+
+// the small label in the chat header: "🧠 Learning…" while an update runs, "🧠 Profile updated" for a few seconds after
+let learnStatusTimer = null;
+function learnStatus(state, topic, why) {
+  const n = $('#learnNote'); clearTimeout(learnStatusTimer);
+  if (!state) { n.hidden = true; return; }
+  n.hidden = false; n.classList.toggle('busy', state === 'busy'); n.classList.toggle('failed', state === 'failed');
+  n.textContent = state === 'busy' ? '🧠 Learning…' : state === 'failed' ? '🧠 Update failed' : '🧠 Profile updated';
+  n.title = state === 'busy' ? `Updating what the teacher knows about how you learn, from “${topic || 'Untitled'}”` : state === 'failed' ? `Could not take in “${topic || 'Untitled'}” (${why}). Tried again in 10 minutes.` : `What the teacher knows about how you learn was updated from “${topic || 'Untitled'}”`;
+  if (state !== 'busy') learnStatusTimer = setTimeout(() => { n.hidden = true; }, state === 'failed' ? 10000 : 4000);
 }
 
 // a fence may wrap the whole reply (nothing after it), or the corrected notes after the verdict line (commentary
@@ -95,8 +160,8 @@ function learnUnwrap(ls, strict) {
 // the separate review of a rewrite (LEARN_REVIEW), as the next turn of the writer's conversation: 'OK', or the
 // corrected notes. The verdict is the reply's first line (markdown and a fence around it are fine); an OK with anything
 // after it, or a CORRECTED anywhere besides, is ambiguous and fails the update. Corrected notes start at their first heading
-async function learnReview(model, L, messages, draft) {
-  const ask = () => quickText(model, L.session + '-learn', [...messages, { role: 'assistant', content: draft }, { role: 'user', content: LEARN_REVIEW }], AbortSignal.timeout(300000));
+async function learnReview(model, session, messages, draft) {
+  const ask = () => quickText(model, session + '-learn', [...messages, { role: 'assistant', content: draft }, { role: 'user', content: LEARN_REVIEW }], AbortSignal.timeout(300000));
   const out = String(await ask() || '').trim() || String(await ask() || '').trim();   // tried once more if it came back empty
   const lines = learnUnwrap(out.split('\n'), true), first = lines.findIndex(l => l.trim());
   const verdict = first < 0 ? null : /^[\s*_#>`]*(OK|CORRECTED)\b[\s*_`.:!—-]*(.*)$/i.exec(lines[first]);

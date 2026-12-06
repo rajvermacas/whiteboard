@@ -615,21 +615,58 @@ async function handleInflight(req, res, id) {
   return sendJSON(res, 405, { error: { code: 'method' } });
 }
 // ---------- the learner profile: the teacher's own notes on how this learner learns, across all lessons ----------
-// learner/profile.json { profile, updatedAt }. The browser rewrites it after a lesson's answers (learner.js); a write
-// names the updatedAt it started from, so an update made meanwhile (another window) is never overwritten: 409, tried again later.
+// learner/profile.json { profile, updatedAt, taken: { <session id>: <time> } }. The browser rewrites it after a lesson's
+// answers (learner.js); a write names the updatedAt it started from, so an update made meanwhile (another window) is
+// never overwritten: 409, tried again later. taken[id] is how far that session has been taken in (the time of its
+// newest question, hard spot or Super Teacher question in the notes), written with the notes, so a session is never
+// taken in twice and one left before its update is found again (pending). Only questions with a time count: those
+// asked since the profile began; older sessions never feed it.
 const LEARNER_FILE = path.join(__dirname, 'learner', 'profile.json');
 function readLearner() {
-  try { return JSON.parse(fs.readFileSync(LEARNER_FILE, 'utf8')); }
-  catch (e) { if (e.code === 'ENOENT') return { profile: '', updatedAt: null }; throw e; }
+  let d;
+  try { d = JSON.parse(fs.readFileSync(LEARNER_FILE, 'utf8')); }
+  catch (e) { if (e.code === 'ENOENT') return { profile: '', updatedAt: null, taken: {} }; throw new Error(`${LEARNER_FILE} is not valid JSON (${e.message}): fix or delete it`); }
+  if (!isObj(d) || typeof d.profile !== 'string' || (d.updatedAt !== null && typeof d.updatedAt !== 'string') || (d.taken != null && !isObj(d.taken))) throw new Error(`${LEARNER_FILE} has the wrong shape: fix or delete it`);
+  return { profile: d.profile, updatedAt: d.updatedAt, taken: d.taken || {} };
 }
-async function handleLearner(req, res) {
+// the newest time in a saved session the notes could take in: its questions (the plan's own too) and its Super Teacher
+// questions (hard spots alone do not count: they go in with the next question). Only items with a time count (since
+// the profile began): 0 when it has none of the learner's own
+function learnableAt(d) {
+  const L = isObj(d.lesson) ? d.lesson : {};
+  const asked = (Array.isArray(d.chat) ? d.chat : []).filter(m => isObj(m) && m.role === 'user' && Number.isFinite(m.at));
+  const notes = (isObj(L.st) && Array.isArray(L.st.notes) ? L.st.notes : []).filter(x => isObj(x) && Number.isFinite(x.at)).map(x => x.at);
+  if (!asked.some(m => !m.auto) && !notes.length) return 0;
+  return Math.max(...asked.map(m => m.at), ...notes);
+}
+// sessions with something the notes have not taken in yet, oldest first (the open one is left out: it updates itself).
+// Each file is read once; a broken one is skipped, as in the sessions list
+function learnerPending(exclude) {
+  const taken = readLearner().taken, out = [];
+  let files = [];
+  try { files = fs.readdirSync(SESS_DIR).filter(f => f.endsWith('.json')); } catch { return []; }
+  const unfinished = new Set(files.filter(f => f.endsWith('.inflight.json')).map(f => f.slice(0, -'.inflight.json'.length)));
+  for (const f of files) {
+    if (f.endsWith('.inflight.json')) continue;
+    // a session left while an answer was still coming (its .inflight.json) waits until that answer is finished
+    const id = f.slice(0, -5); if (id === exclude || unfinished.has(id)) continue;
+    let d; try { d = JSON.parse(fs.readFileSync(path.join(SESS_DIR, f), 'utf8')); } catch { continue; }
+    if (!isObj(d)) continue;
+    const at = learnableAt(d);
+    if (at > (Number(taken[id]) || 0)) out.push({ id, at, topic: str(isObj(d.lesson) ? d.lesson.topic : '') || 'Untitled' });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+async function handleLearner(req, res, url) {
+  if (url.pathname === '/api/learner/pending') return req.method === 'GET' ? sendJSON(res, 200, { sessions: learnerPending(url.searchParams.get('exclude') || '') }) : sendJSON(res, 405, { error: { code: 'method' } });
   if (req.method === 'GET') return sendJSON(res, 200, readLearner());
   if (req.method !== 'PUT') return sendJSON(res, 405, { error: { code: 'method' } });
   let d; try { d = JSON.parse(await readBody(req, 100_000)); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request' } }); }
-  if (!isObj(d) || typeof d.profile !== 'string' || !d.profile.trim() || d.profile.length > 20000 || (d.base !== null && typeof d.base !== 'string')) return sendJSON(res, 400, { error: { code: 'invalid_request' } });
+  if (!isObj(d) || typeof d.profile !== 'string' || !d.profile.trim() || d.profile.length > 20000 || (d.base !== null && typeof d.base !== 'string')
+    || typeof d.session !== 'string' || !validId(d.session) || !Number.isFinite(d.upTo) || d.upTo <= 0) return sendJSON(res, 400, { error: { code: 'invalid_request' } });
   const cur = readLearner();
   if (cur.updatedAt !== d.base) return sendJSON(res, 409, { error: { code: 'changed', message: 'the profile was updated meanwhile' }, ...cur });
-  const doc = { profile: d.profile.trim(), updatedAt: new Date().toISOString() };
+  const doc = { profile: d.profile.trim(), updatedAt: new Date().toISOString(), taken: { ...cur.taken, [d.session]: Math.max(Number(cur.taken[d.session]) || 0, d.upTo) } };
   fs.mkdirSync(path.dirname(LEARNER_FILE), { recursive: true });
   fs.writeFileSync(LEARNER_FILE + '.tmp', JSON.stringify(doc));
   fs.renameSync(LEARNER_FILE + '.tmp', LEARNER_FILE);
@@ -861,7 +898,7 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return sendJSON(res, 502, { error: { code: 'hex_error', message: String(e.message || e) } }); }
     }
     if (url.pathname === '/api/agent' && req.method === 'POST') return await handleAgent(req, res, readBody, agentModels);
-    if (url.pathname === '/api/learner') return await handleLearner(req, res);
+    if (url.pathname === '/api/learner' || url.pathname === '/api/learner/pending') return await handleLearner(req, res, url);
     if (url.pathname === '/api/history' && req.method === 'GET') return sendJSON(res, 200, { sessions: learningHistory(url.searchParams.get('exclude') || '') });
     if (url.pathname === '/api/sessions' || url.pathname.startsWith('/api/sessions/')) return await handleSessions(req, res, url);
     if (url.pathname === '/api/board/events' && req.method === 'GET') return handleBoardEvents(req, res, url);

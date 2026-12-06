@@ -465,7 +465,7 @@ function releaseHeld(t, idle = false) {
   else parkLive('question');              // the running answer is set aside (if it is still going) and continues afterwards
   if (!t.held) return;                    // setting it aside woke a waiter that already took this answer over (or dropped it)
   pendingHeld.delete(t); if (waitingFor === t) waitingFor = null; renderPendingPill();
-  chat.push(t.heldUser.msg, t.msg);
+  t.heldUser.msg.at = learnStamp(); chat.push(t.heldUser.msg, t.msg);   // stamped as it joins the chat, so the chat stays in time order (learner.js)
   const ub = t.heldUser.el; ub.classList.remove('pending'); t.heldUser.wait.remove(); if (t.heldUser.cancel) t.heldUser.cancel.remove(); if (t.pulse) { t.pulse.remove(); t.pulse = null; }
   if (!ub.isConnected) msgBox.appendChild(ub);
   ub.after(t.el); scrollChat();

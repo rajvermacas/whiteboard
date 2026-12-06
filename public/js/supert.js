@@ -96,7 +96,7 @@ function stCompactSoon(msgs) {
     .finally(() => { stCompactBusy = null; });
 }
 // the teacher's note of each exchange: what the learner asked the Super Teacher and the start of its answer
-function stNote(q, a) { stState().notes.push({ q: clip(q, 300), a: clip(a.replace(/\s+/g, ' '), 400) }); saveSoon(); }
+function stNote(q, a) { stState().notes.push({ q: clip(q, 300), a: clip(a.replace(/\s+/g, ' '), 400), at: learnStamp() }); saveSoon(); }
 function stNotesPrompt() {
   const n = lesson && lesson.st && lesson.st.notes.filter(x => !x.folded);
   if (!n || !n.length) return '';

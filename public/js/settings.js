@@ -270,6 +270,7 @@ async function newSession() {
   sessionCreatedAt = new Date().toISOString();
   camera = { x: 0, y: 0, scale: defaultScale() }; fit(false);
   renderTitle(); renderChat(); focusBoard();
+  setTimeout(learnSoon, 1500);   // the session just left (saved above) may hold what the learner profile has not taken in (learner.js)
 }
 // Started by the ＋ New button: put the cursor in the chat box, ready for the first question.
 $('#newBtn').onclick = async () => { await newSession(); input.focus(); };

@@ -62,7 +62,7 @@ function noteSignal(k, line, q) {
   if (!lesson || !line) return;
   const s = lesson.signals || (lesson.signals = []);
   if (q && s.some(x => x.q === clip(q, 140))) return;   // the same question, said unclear and then sent for a second opinion
-  s.push({ k, line: clip(line, 160), q: q ? clip(q, 140) : undefined, at: Date.now() });
+  s.push({ k, line: clip(line, 160), q: q ? clip(q, 140) : undefined, at: learnStamp() });   // (learner.js: never the same time twice)
   if (s.length > 40) s.splice(0, s.length - 40);
   dlog('signal:', k, JSON.stringify(clip(line, 60)), q ? '· ' + JSON.stringify(clip(q, 60)) : '');
   saveSoon();

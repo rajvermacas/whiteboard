@@ -444,6 +444,7 @@ function applySession(d) {
   restoreTabs(d.tabs, d.activeTab);
   renderTitle(); renderChat(); updateEmpty(); updateTimeline();
   saveNow();
+  setTimeout(learnSoon, 3000);   // a session opened: what any session left behind still holds goes into the learner profile (learner.js)
 }
 async function fetchSession(id) {
   try { const r = await fetch('/api/sessions/' + encodeURIComponent(id)); if (r.ok) return await r.json(); } catch {}

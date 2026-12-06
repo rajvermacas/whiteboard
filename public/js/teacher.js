@@ -144,7 +144,6 @@ async function runQueue() {
   queueRunning = false; currentItem = null; updateSendBtn(); renderResumeBar(); if (!streamingLive()) stBackNoteOff();
   // every plan goes on by itself once its answer has played to the end (a course's chapter too)
   planSoon();   // the lesson's plan goes on once the learner is free (memory.js); ■ stop halts it
-  learnSoon();   // what this lesson showed about how the learner learns goes into their profile (learner.js)
 }
 
 // ======================================================================
@@ -418,7 +417,7 @@ async function sendQ(q, opts, opened) {
   const messages = withTab(tabId, () => buildMessages(into ? into.note + asked : asked, selIds, inkIds, image, !!opts.steer, !!opts.aside, pics, returns));
   compactSoon(messages);   // near the model's limit: the older part is summarised in the background (memory.js); this one goes in full
   const tabTag = tabId !== TAB_MAIN ? { tab: tabId, tabTitle: tabTitle(tabId) } : {};
-  const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined, auto: opts.plan || undefined };
+  const userMsg = { role: 'user', text: q, about: into ? into.about : selIds.map(nameOf), ...tabTag, sketch: inkIds.length ? inkIds : undefined, images: pics.length ? opts.images.map(p => p.thumb) : undefined, steer: opts.steer || undefined, via: opts.via || undefined, auto: opts.plan || undefined, at: learnStamp() };   // at: when it was asked (the learner profile takes in what came after its last update, learner.js)
   const held = !!opts.parallel;
   if (!held) chat.push(userMsg);
   const ub = bubble(userMsg);
@@ -627,6 +626,7 @@ async function sendQ(q, opts, opened) {
     updateSendBtn();
     const finalize = (final) => {
       am.text = turn.text.trim(); am.drew = [...turn.drew].slice(0, 80);
+      if (final && !am.done) { am.done = true; learnSoon(); }   // played to its end (or stopped): the learner profile may take it in now (learner.js)
       if (turn.next) am.next = turn.next;
       if (turn.topics) { am.topics = turn.topics; renderTopics(turn.el, am); }
       if (turn.depth) am.depth = turn.depth;
