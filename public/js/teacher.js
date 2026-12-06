@@ -177,12 +177,13 @@ function applyPlan(turn, plan, replay) {
   const t = lesson.todo, waiting = !!(t && t.awaitGo);
   // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
   const named = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean);
-  // the go-ahead for a plan shown first (planOutline): the answer says so ("go"), or it plans as many topics as the
-  // outline has (models reword them and forget "go"). It may come as a steer or a side answer (asked while the outline
-  // still played), never from a drill on its own tab
+  // the go-ahead for a plan shown first (planOutline): the ✅ chip or a short "yes, go ahead" (turn.goAhead, known before
+  // the answer), or the answer's own "go": true. It may come as a steer or a side answer (asked while the outline still
+  // played), never from a drill on its own tab
   const big = depth === 'deep' || depth === 'course';
-  const starts = waiting && !turn.ownTab && big && (plan.go === true || named.length === t.items.filter(x => x.s !== 'dropped').length);
-  if (waiting && !replay && !big && plan.go === true && !turn.ownTab) { planGoAhead(t, 'with a short answer: the plan goes on by itself from its first task'); return null; }
+  const said = waiting && !turn.ownTab && (plan.go === true || !!turn.goAhead);
+  const starts = said && big;
+  if (said && !big && !replay) { planGoAhead(t, ` with a ${depth} answer: the plan goes on by itself from its first task`); return null; }
   if (!big) return null;
   if (waiting && !starts) { dlog('plan: a', depth, 'answer while the plan shown first waits: taught, the plan keeps waiting'); return null; }
   const course = depth === 'course' || (starts && !!t.asCourse);   // a course's outline stays a course
@@ -199,7 +200,7 @@ function applyPlan(turn, plan, replay) {
   // going on keeps the list, however this answer words its parts: a course's later chapter, or the plan's own
   // continuation (a list the teacher wrote itself has no parts to compare, and finished tasks must stay finished)
   const goOn = same || starts || (inCourse && course && now.length > 0 && Math.min(...now) > 1) || (!!t && turn.planAsk && todoNext() != null);
-  if (starts && !replay) planGoAhead(t, `: teaching the plan shown first${plan.go === true ? '' : ' (recognised by its topics)'}`);
+  if (starts && !replay) planGoAhead(t, `: teaching the plan shown first${plan.go === true ? '' : ' (the go-ahead message; the answer did not say "go")'}`);
   turn.planParts = true;   // its list comes from here: a {"todo":{"new":…}} line of its own does not replace it (todo.js)
   if (!goOn && !replay) todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });   // the goal: what the learner asked for
   const list = lesson.todo;
@@ -220,6 +221,10 @@ function applyPlan(turn, plan, replay) {
 // lesson's to-do list at once, waiting for the learner's go-ahead (list.awaitGo): until then the plan does not go on by
 // itself and the Continue chip offers "Go ahead". The answer that starts it plans deep or course with "go": true.
 // A revised outline (the learner changed it) replaces the list and waits again.
+// "Go ahead with the plan." (the ✅ chip) or a short yes while a plan shown first waits: the learner's go-ahead
+const GO_AHEAD_Q = 'Go ahead with the plan.';
+const goAheadQ = q => !!(lesson && lesson.todo && lesson.todo.awaitGo) && (q === GO_AHEAD_Q || (String(q).trim().split(/\s+/).length <= 8
+  && /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|alright|great|perfect|fine|good|cool|haan|ha|theek hai|chalo)\b[\s,.!]*)*(?:go ahead|go on|continue|carry on|proceed|start|begin|let'?s (?:go|start|begin|do it)|do it|sounds good|looks good|go for it|teach (?:it|me|that)|shuru karo|aage badho)?[\s,.!]*(?:with (?:the|this|that|your) plan)?[\s,.!]*(?:please)?[\s.!]*$/i.test(String(q).trim()) && /\S/.test(q)));
 function planGoAhead(t, how) {
   delete t.awaitGo;
   if (t.asCourse) { t.course = true; delete t.asCourse; }
@@ -443,7 +448,10 @@ async function sendQ(q, opts, opened) {
     if (turn.pausedAsk) for (const x of pendingHeld) if (x.waitResume) { x.waitResume = false; requestRelease(x); }
   }
   // a side question is answered on its own new tab (in the tab strip, with its own steps to look back at later)
-  if ((opts.aside || opts.side) && !into && !opts.steer && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
+  // the go-ahead for a plan shown first stays on the board of that plan (it starts the lesson there)
+  turn.goAhead = goAheadQ(q);
+  if (turn.goAhead) dlog('plan: this message is the go-ahead for the plan shown first');
+  if ((opts.aside || opts.side) && !into && !opts.steer && !turn.goAhead && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
   renderChips(); saveSoon();
 
   let model = settings.model || (models[0] && models[0].id);

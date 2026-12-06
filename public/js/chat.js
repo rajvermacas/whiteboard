@@ -151,7 +151,7 @@ function renderChips() {
     const nt = !sendsPending && !streamingLive() && !queueRunning && !parked && !isPaused() && !pendingHeld.size && todoNext();
     if (nt) add(lesson.todo.course ? `Continue: chapter ${nt.n}. ${nt.task}` : `Continue: ${nt.task}`, planNextQ(nt), true);
     const waits = !nt && lesson.todo && lesson.todo.awaitGo && !sendsPending && !streamingLive() && !queueRunning && !pendingHeld.size;
-    if (waits) add('✅ Go ahead with this plan', 'Go ahead with the plan.', true);   // the plan shown first (teacher.js planOutline)
+    if (waits) add('✅ Go ahead with this plan', GO_AHEAD_Q, true);   // the plan shown first (teacher.js planOutline)
     if (last && last.next && last.next.length) last.next.forEach((q, i) => add(q, null, i === 0 && !nt && !waits));
     else if (last && last.text && !streamingLive()) dynamic('after', []);
   }
