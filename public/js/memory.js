@@ -117,6 +117,8 @@ function histOut(msgs) {
   }
   return [{ role: 'user', content: head.trim() }, ...msgs];
 }
+// one message of the lesson as plain text: its compaction and the Super Teacher's view of the lesson (supert.js)
+const transcriptLine = m => m.role === 'user' ? `LEARNER: ${m.text}` : `TEACHER: ${m.text || '(drew only)'}${m.drew && m.drew.length ? `\n(drew or changed: ${m.drew.join(', ')})` : ''}`;
 // messages of an answer not done yet (playing, streaming, set aside to go on, waiting to take over): never folded
 function threadMsgs() {
   const ts = new Set([liveTurn, ...forks.map(f => f.turn), parked && parked.turn, ...queue.map(it => it.turn)].filter(Boolean));
@@ -140,7 +142,8 @@ function compactSoon(msgs) {
   const fold = live.slice(0, cut);
   if (!fold.length) { dlog('compaction: needed (about', size, 'tokens of', budget, ') but every message is recent or still playing'); return; }
   const L = lesson, prev = (L.compact && L.compact.summary) || '', folded0 = (L.compact && L.compact.folded) || 0;
-  const text = fold.map(m => m.role === 'user' ? `LEARNER: ${m.text}` : `TEACHER: ${m.text || '(drew only)'}${m.drew && m.drew.length ? `\n(drew or changed: ${m.drew.join(', ')})` : ''}`).join('\n\n');
+  const notes = (L.st && L.st.notes || []).filter(x => !x.folded);   // the Super Teacher notes so far go into the summary too (supert.js)
+  const text = fold.map(transcriptLine).join('\n\n') + (notes.length ? `\n\nMEANWHILE THE LEARNER ASKED THE SUPER TEACHER (a second tutor who answers without drawing):\n${notes.map(x => `- Asked: “${x.q}” · It answered: “${x.a}”`).join('\n')}` : '');
   const t0 = Date.now(), model = settings.model;
   dlog('compaction: about', size, 'tokens of a', budget, 'budget: folding', fold.length, 'messages, keeping', live.length - fold.length);
   const call = () => quickText(model, L.session + '-compact', [
@@ -152,6 +155,7 @@ function compactSoon(msgs) {
       if (!lesson || lesson.session !== L.session || !fold.every(m => chat.includes(m))) { dlog('compaction: dropped, the chat changed while it ran (cleared or another lesson)'); return; }
       lesson.compact = { summary: summary.slice(0, 16000), folded: folded0 + fold.length, at: Date.now() };
       for (const m of fold) m.folded = true;
+      for (const x of notes) x.folded = true;
       ctxSize = null;   // measured again from the shorter history
       chatNote(`⟲ The earlier part of the lesson (${fold.length} messages) is now a summary, so the teacher keeps all of it in view: context about ${fmtTok(size)} → ${fmtTok(histTokens() + 3000)} tokens.`);
       saveSoon(); dlog('compaction: done in', Math.round((Date.now() - t0) / 1000) + 's,', summary.length, 'chars of summary; history now about', histTokens(), 'tokens');

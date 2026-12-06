@@ -64,7 +64,7 @@ async function runQueue() {
   queueRunning = true; updateSendBtn();
   for (;;) {
   while (queue.length) {
-    await whilePaused();
+    while (pausedAt != null || stv.gate) { await whilePaused(); await stGateWait(); }   // the Super Teacher reading aloud holds the lesson's next line (supert.js)
     // a background answer is ready: let the current sentence finish, then hand over before the next one starts (a
     // sentence of the answer playing now: one that just took over says a line first, so a second steer never cuts it before it speaks)
     if (switchReq && queue[0] && queue[0].say != null && lastSay && lastSay.turn === liveTurn) { await within(narrationDone, 8000); takeSwitch(); continue; }

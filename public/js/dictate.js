@@ -1,5 +1,6 @@
 // Speak a question: hold E on the board (or hold 🎙️ Speak) and talk; the playback pauses while held. Letting go sends what
-// Hex heard to the chat, the same as typing it and pressing Enter, and plays the lesson again. Hold Q instead to steer:
+// Hex heard to the chat, the same as typing it and pressing Enter, and plays the lesson again. Hold Z to ask the Super
+// Teacher instead (supert.js): the lesson stays paused until its answer has been read aloud. Hold Q instead to steer:
 // letting go sends it as ⌘/Ctrl+Enter (↪ Steer) does. Hex records and transcribes with its selected model (see hex.js).
 const mic = { state: 'idle', started: null, via: '', mode: 'fork', heldPause: null };   // idle → listening → transcribing → idle
 // Holding to speak pauses whatever is playing (the live lesson, or a look-back playback) so the learner is not talked
@@ -28,7 +29,7 @@ function micNote(t, err) {
 function micShow(state) {
   mic.state = state;
   const b = $('#micBtn'); b.classList.toggle('listening', state === 'listening'); b.setAttribute('aria-pressed', state === 'listening');
-  micNote(state === 'listening' ? `🎙️ Listening… let go of ${mic.via} to ${mic.mode === 'steer' ? 'steer' : 'send'}` : state === 'transcribing' ? 'Transcribing…' : '');
+  micNote(state === 'listening' ? `🎙️ Listening… let go of ${mic.via} to ${mic.mode === 'steer' ? 'steer' : mic.mode === 'super' ? 'ask the Super Teacher' : 'send'}` : state === 'transcribing' ? 'Transcribing…' : '');
 }
 async function dictation(act) {
   const res = await fetch('/api/dictation/' + act, { method: 'POST' });
@@ -38,8 +39,9 @@ async function dictation(act) {
 }
 function dictateDown(via, mode = 'fork') {
   if (mic.state !== 'idle') return;
-  mic.via = via; mic.mode = mode; micShow('listening'); dlog('user: hold', via, '→ dictate', mode === 'steer' ? '(steer)' : '');
+  mic.via = via; mic.mode = mode; micShow('listening'); dlog('user: hold', via, '→ dictate', mode === 'steer' ? '(steer)' : mode === 'super' ? '(Super Teacher)' : '');
   micHoldPause();
+  if (mode === 'super') { Voice.primeReading(); Voice.pauseReading(); }   // Z: the Super Teacher's reading waits while you talk (supert.js)
   const started = mic.started = dictation('start');
   started.catch(e => {
     dlog('dictate: start failed', e.message);
@@ -54,8 +56,13 @@ async function dictateUp() {
     await mic.started;
     const { text } = await dictation('stop');
     micShow('idle');
-    if (!text) { micReleasePause('nothing heard'); micNote("Didn't hear anything", false); return; }
+    if (!text) { micReleasePause('nothing heard'); if (mic.mode === 'super') Voice.resumeReading(); micNote("Didn't hear anything", false); return; }
     dlog('dictate: heard', text);
+    if (mic.mode === 'super') {   // Z: to the Super Teacher; the pause the hold made is now its to lift once it has answered aloud
+      stHoldTake(mic.heldPause); mic.heldPause = null;
+      const p = stPop(); askQuick(p, text, { z: true }); Voice.resumeReading();
+      return;
+    }
     input.value = input.value.trim() ? input.value.trim() + ' ' + text : text;
     // played again and sent in the same tick: nothing of the lesson moves in between, so the route sees it as it was
     // when paused (E: a side question while it carries on, not one that holds it paused; Q: a steer)
@@ -63,19 +70,19 @@ async function dictateUp() {
     submitMode = mic.mode; $('#composer').requestSubmit();
   } catch (e) {
     if (mic.state !== 'idle') { micShow('idle'); micNote(e.message, true); }
-    micReleasePause('failed');
+    micReleasePause('failed'); if (mic.mode === 'super') Voice.resumeReading();
     dlog('dictate: failed', e.message);
   }
 }
 // the key or the window went away mid-recording (⌘-Tab, a dialog): nothing is sent
 function dictateCancel(why) {
   if (mic.state !== 'listening') return;
-  micShow('idle'); micReleasePause('cancelled'); micNote('Cancelled', false); dlog('dictate: cancelled', why);
+  micShow('idle'); micReleasePause('cancelled'); if (mic.mode === 'super') Voice.resumeReading(); micNote('Cancelled', false); dlog('dictate: cancelled', why);
   mic.started.then(() => dictation('cancel')).catch(e => micNote(e.message, true));
 }
-// letting go of the key that started it (E or Q) sends
+// letting go of the key that started it (E, Q or Z) sends
 document.addEventListener('keyup', e => {
-  const k = e.code === 'KeyE' || e.key === 'e' || e.key === 'E' ? 'E' : e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q' ? 'Q' : '';
+  const k = e.code === 'KeyE' || e.key === 'e' || e.key === 'E' ? 'E' : e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q' ? 'Q' : e.code === 'KeyZ' || e.key === 'z' || e.key === 'Z' ? 'Z' : '';
   if (k && mic.via === k) dictateUp();
 });
 window.addEventListener('blur', () => dictateCancel('window lost focus'));

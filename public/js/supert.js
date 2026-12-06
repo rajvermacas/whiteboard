@@ -1,0 +1,178 @@
+/* Boardy — the Super Teacher: a second tutor in the whole-board popup (right-click the empty board, or hold Z and talk).
+ * It sees everything the teacher sees (the same lesson history, compacted the same way), the whole board and where the
+ * lesson is paused, and answers in text that is read aloud in the lesson's voice. It never draws: a request to draw is
+ * handed to the teacher (popup.js). Its own conversation is lesson.st.thread, kept with the session and summarised like
+ * the teacher's once the request nears the model's budget. The teacher gets a short note of every exchange (stNotesPrompt).
+ * One voice at a time: while it reads, the lesson's queue waits at its next line (stGateWait in teacher.js runQueue). A
+ * lesson paused by holding Z stays paused until every answer asked with Z has been read, then plays on by itself. */
+'use strict';
+const ST_SYSTEM = `You are the Super Teacher: a second tutor beside a whiteboard lesson. The learner is taught by another teacher who speaks and draws on the board; you watch the whole lesson from outside. You see what the learner asked, what the teacher explained and drew, and where the lesson is right now. The learner comes to you when the teacher's explanation did not land, when they want another view, or for a quick question; answer as the more experienced tutor who knows exactly what was just taught.
+Focus first on the moment the lesson is at (WHERE THE LESSON IS NOW below): that is usually what the question is about. Refer to the drawings by their own names, numbers and labels so the learner can find them, and reuse the teacher's terms and examples.
+Your answer is read aloud to the learner, so write it to be heard: short and direct, usually 2 to 6 sentences, plain sentences rather than lists, no tables or images, no preamble and no restating the question. Use Markdown lightly (**bold** for the key term). For maths use inline LaTeX between single dollar signs, like $W_1 x + b$.
+You cannot draw, but the teacher can. When the learner asks for a drawing, diagram, picture, visual or worked explanation on the board (for example "draw it", "show me with a diagram", "explain it on the board", "visualise this"), do not answer it yourself: hand it to the teacher by replying with exactly one JSON line and nothing else:
+{"handoff":"<the question for the teacher, as the learner asking it in the first person (\\"Draw …\\", \\"Show me …\\"), written to stand on its own: name the drawings it is about and what the learner wants explained or drawn, including anything from your conversation it depends on>","note":"<one short sentence to the learner saying what the teacher will draw>"}
+Write both in the language of the learner's question. Hand off only when the learner asks for something to be drawn or shown on the board. Otherwise answer in text, never write drawing commands or board code, and if the question really needs a full drawn explanation, give the short answer and add one line saying they can ask "draw it" to have the teacher draw it.
+Follow-up questions continue your conversation with the learner. Answer in the language of the learner's question.
+When a WEB SEARCH CONTEXT block is given with the question, use it for anything current or recent, prefer it over memory, and cite the sources you used as Markdown links like [site](https://…) at the end of the sentence.`;
+const ST_COMPACT_NOTE = 'This part is not the lesson itself but the side conversation between the learner and the Super Teacher, a second tutor who answers questions about the lesson without drawing. Use the same headings, about that conversation: what the learner asked it and what it explained.';
+
+const stState = () => lesson.st || (lesson.st = { thread: [], summary: '', folded: 0, notes: [] });
+
+// THE LESSON SO FAR: the teacher's own history (its compacted summary, then the messages it still has word for word)
+function stTranscript() {
+  const c = lesson.compact, out = [];
+  if (c && c.summary) out.push(`SUMMARY OF THE EARLIER PART OF THE LESSON (compacted):\n${c.summary}\n`);
+  for (const m of liveMsgs()) out.push(transcriptLine(m));
+  return out.join('\n\n') || '(nothing asked or taught yet)';
+}
+// WHERE THE LESSON IS NOW: the answer it is at, its last lines and drawings, the task the plan is on
+function stPausedHere() {
+  const lines = [];
+  const state = scrub ? `the learner is looking back at an earlier step (step ${scrub.i + 1} of ${steps.length})` : isPaused() ? 'paused' : liveWorking() ? 'playing' : 'idle (the last answer has finished)';
+  lines.push(`The lesson is ${state}.`);
+  const t = liveTurn || (parked && parked.turn);
+  if (t && t.ask) lines.push(`The answer it is at: the teacher answering “${clip(t.ask, 240)}”.`);
+  const upTo = scrub ? steps.slice(0, scrub.i + 1) : steps;
+  const said = upTo.filter(s => s.by === 'teacher' && s.say).slice(-6).map(s => '- ' + clip(s.say, 300));
+  if (said.length) lines.push(`The teacher's last lines${scrub ? ' up to that step' : ''}, the last one is where it is now:\n${said.join('\n')}`);
+  const drawn = [...new Set(upTo.slice(-6).flatMap(s => (s.cmds || []).map(c => c.id)).filter(id => id && objs.has(id)))];
+  if (drawn.length) lines.push('Drawn or changed in those lines: ' + drawn.map(id => `${id} (${nameOf(id)})`).join(', '));
+  const td = lesson.todo, doing = td && td.items.find(x => x.s === 'doing');
+  if (doing) lines.push(`The plan's task in progress: ${doing.task}`);
+  return lines.join('\n');
+}
+function stBoard() {
+  const lines = [], list = [...objs.values()];
+  if (!list.length) lines.push('THE BOARD IS EMPTY.');
+  else {
+    lines.push(`EVERYTHING ON THE BOARD (${list.length} drawing${list.length > 1 ? 's' : ''}${list.length > 150 ? ', last 150 shown' : ''}), in the order drawn:`);
+    list.slice(-150).forEach(o => lines.push('- ' + objLine(o, true)));
+  }
+  const sel = [...selection].filter(id => objs.has(id));
+  if (sel.length) lines.push('\nSELECTED RIGHT NOW (only a hint): ' + sel.map(id => `${id} (${nameOf(id)})`).join(', '));
+  lines.push('\nLAYOUT:\n' + boardSummary().split('\n').filter(l => !l.startsWith('- ') && !l.startsWith('Objects on the board')).join('\n'));
+  return lines.join('\n');
+}
+// the request: the system prompt with the lesson, the board and where it is; then this conversation (its summary first)
+function stMessages(q, steer) {
+  const st = stState();
+  const sys = `${ST_SYSTEM}\n\nLesson: ${lesson.topic}\n\nTHE LESSON SO FAR (what the learner asked and the teacher said and drew):\n${stTranscript()}\nEND OF THE LESSON SO FAR\n${todoPrompt() || ''}\nWHERE THE LESSON IS NOW:\n${stPausedHere()}\n\n${stBoard()}`;
+  const msgs = [{ role: 'system', content: sys }];
+  const live = st.thread.filter(x => !x.folded).slice(0, -1);
+  if (st.summary) msgs.push({ role: 'user', content: `[SUMMARY OF OUR EARLIER CONVERSATION, compacted:]\n${st.summary}\n[END OF SUMMARY]` }, { role: 'assistant', content: 'Understood.' });
+  for (const x of live) msgs.push({ role: 'user', content: x.q }, { role: 'assistant', content: x.a || '(no answer)' });
+  msgs.push({ role: 'user', content: (steer || '') + q });
+  stCompactSoon(msgs);
+  return msgs;
+}
+// the conversation's older part becomes a summary once the request nears the budget (the same rule as the teacher's,
+// memory.js): in the background, this request goes in full. The latest exchanges stay word for word.
+let stCompactBusy = null;
+function stCompactSoon(msgs) {
+  if (stCompactBusy) return;
+  const budget = compactBudget(), size = tokensOf(msgs);
+  if (size < budget * COMPACT_AT) return;
+  const L = lesson, st = stState(), live = st.thread.filter(x => !x.folded && x.a);
+  const tok = x => tokensOf([{ role: 'user', content: x.q }, { role: 'assistant', content: x.a }]);
+  const room = budget - (size - live.reduce((k, x) => k + tok(x), 0));   // what the conversation may take beside the lesson and board
+  let cut = live.length, kept = 0;   // keep about COMPACT_KEEP of that room word for word, and at least the latest exchange
+  while (cut > 0 && (kept < room * COMPACT_KEEP || cut === live.length)) { cut--; kept += tok(live[cut]); }
+  const fold = live.slice(0, cut);
+  if (!fold.length) { dlog('super teacher: compaction needed (about', size, 'tokens of', budget, ') but its conversation is short: the lesson history takes it (the teacher\'s compaction folds that)'); return; }
+  dlog('super teacher: compaction: about', size, 'tokens of', budget, ': folding', fold.length, 'exchanges');
+  const text = fold.map(x => `LEARNER: ${x.q}\nSUPER TEACHER: ${x.a}`).join('\n\n');
+  const call = () => quickText(settings.model, L.session + '-st-compact', [
+    { role: 'system', content: COMPACT_SYSTEM + '\n\n' + ST_COMPACT_NOTE },
+    { role: 'user', content: `${st.summary ? `THE SUMMARY SO FAR (carry everything in it forward):\n${st.summary}\n\n` : ''}THE PART OF THE CONVERSATION TO ADD:\n${text}` }], AbortSignal.timeout(300000));
+  stCompactBusy = call().then(out => String(out || '').trim() || call().then(o => String(o || '').trim()))
+    .then(summary => {
+      if (!summary) throw new Error('the model wrote no summary');
+      if (lesson !== L) return;
+      st.summary = summary.slice(0, 16000); st.folded += fold.length; for (const x of fold) x.folded = true;
+      saveSoon(); dlog('super teacher: compaction done,', summary.length, 'chars of summary');
+    })
+    .catch(e => dlog('super teacher: compaction failed (tried again with the next question):', String(e && e.message || e)))
+    .finally(() => { stCompactBusy = null; });
+}
+// the teacher's note of each exchange: what the learner asked the Super Teacher and the start of its answer
+function stNote(q, a) { stState().notes.push({ q: clip(q, 300), a: clip(a.replace(/\s+/g, ' '), 400) }); saveSoon(); }
+function stNotesPrompt() {
+  const n = lesson && lesson.st && lesson.st.notes.filter(x => !x.folded);
+  if (!n || !n.length) return '';
+  return `THE LEARNER ALSO ASKED THE SUPER TEACHER (a second tutor beside you who answers without drawing; build on what it explained, do not teach that again unless I ask):\n${n.map(x => `- Asked: “${x.q}” · It answered: “${x.a}”`).join('\n')}\nEND OF SUPER TEACHER NOTES\n\n`;
+}
+
+// ---- voice: one at a time, and the lesson held by Z ----
+const stv = { gate: null, open: null, chain: Promise.resolve(), reading: null, readingItem: null, hold: 0, heldAt: null };
+async function stGateWait() { while (stv.gate) await stv.gate; }
+// read an answer aloud when its turn comes: the lesson's sentence ends first, a look-back playback pauses, and both
+// carry on afterwards. Readings queue behind each other; the popup's ✕ stops one (Voice.stopReading).
+function stSpeak(p, item, ad) {
+  stv.chain = stv.chain.then(async () => {
+    if (!pops.includes(p) || item.ended) return;
+    stv.gate = new Promise(r => { stv.open = r; });
+    const look = scrub && scrub.playing && !isPaused() ? (setPaused(true), pausedAt) : null;
+    if (!isPaused() && Voice.speaking()) await within(narrationDone, 30000);   // the lesson's line is said to its end
+    dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
+    try {
+      const r = stv.reading = Voice.readAloud(readable(item.a), { keep: true }); stv.readingItem = item;
+      await r.done;
+      if (item.cut) dlog('super teacher: reading stopped after', r.said().length, 'of', r.parts.length, 'sentences for the next question');
+    } catch (e) {
+      dlog('super teacher: read aloud failed', String(e.message || e));
+      const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); ad.after(n);
+    } finally {
+      stv.reading = null; stv.readingItem = null;
+      const open = stv.open; stv.gate = null; stv.open = null; open();
+      if (look != null && pausedAt === look) setPaused(false);
+    }
+  });
+  return stv.chain;
+}
+// Z let go with a question: the pause Z made (if any) is now the Super Teacher's to lift
+function stHoldTake(pause) { stv.hold++; if (pause != null) stv.heldAt = pause; }
+// an answer asked with Z is done (read, failed, handed to the teacher, or ended with ✕): when it was the last one, the
+// lesson Z paused plays on, unless the learner changed the pause meanwhile (▶ already played it) or it went to the teacher
+function stHoldDone(why, resume = true) {
+  if (stv.hold > 0) stv.hold--;
+  if (stv.hold) return;
+  const at = stv.heldAt; stv.heldAt = null;
+  if (at == null) return;
+  if (!resume) { dlog('super teacher: the lesson stays paused (' + why + ')'); return; }
+  if (pausedAt !== at) { dlog('super teacher: the pause changed meanwhile: left as it is'); return; }
+  dlog('super teacher: answered, the lesson plays on (' + why + ')'); setPaused(false);
+}
+// Z held while an answer is being read: it stops at the end of its sentence, and the next question goes on from there
+function stCutReading() {
+  if (!stv.reading || !stv.readingItem) return null;
+  const item = stv.readingItem, r = stv.reading; item.cut = r; r.endAfterSentence();
+  dlog('super teacher: Z held while reading: stops at the end of the sentence');
+  return item;
+}
+function stSteerNote(item) {
+  if (!item) return '';
+  if (item.cut) {
+    const said = item.cut.parts.slice(0, Math.min(item.cut.parts.length, item.cut.said().length + 1)), left = item.cut.parts.slice(said.length);   // the sentence being said is finished first
+    return left.length ? `[I interrupted while your last answer was being read aloud, after “${clip(said[said.length - 1] || item.cut.parts[0], 200)}”. Not read yet: “${clip(left.join(' '), 600)}”. Answer this message, then carry on with what of the rest still matters, without repeating what was said.] ` : '';
+  }
+  return `[I sent this while your last answer was still coming in; it is on my screen but was not read aloud. Answer this message, then add only what of that answer still matters.] `;
+}
+// the whole-board popup is the Super Teacher's: opened (or brought back) on the current tab
+function stPop() {
+  const key = activeTab + ':*board*';
+  let p = pops.find(x => x.key === key);
+  if (!p) { openAskPop([]); p = pops.find(x => x.key === key); dlog('super teacher: opened by Z'); }
+  $('#boardWrap').focus({ preventScroll: true });   // the board keeps the keys: Z again steers, space plays
+  return p;
+}
+// ✕ on the Super Teacher's popup ends it: the answer streaming (closePop aborts it), its reading, the readings waiting.
+// A lesson Z paused stays paused (▶ plays it)
+function stClosed(p) {
+  for (const x of p.thread) x.ended = true;
+  Voice.stopReading();
+  if (stv.hold) dlog('super teacher: closed: its answers end and the lesson stays paused');
+  stv.hold = 0; stv.heldAt = null;
+  for (const x of p.thread) if (!x.done) { x.a = x.a || ''; x.done = true; }
+}
+// a session switch or reload: nothing of the last lesson's Super Teacher goes on
+function stReset() { stv.hold = 0; stv.heldAt = null; stv.chain = Promise.resolve(); if (stv.open) { stv.open(); stv.gate = null; stv.open = null; } }

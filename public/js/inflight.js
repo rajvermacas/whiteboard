@@ -55,7 +55,7 @@ function inflightSnapshot() {
   for (const x of [...out.live ? [out.live] : [], ...out.forks, ...out.held]) {
     for (let a = qtree.find(q => q.key === x.turn.tparent); a && !saved.has(a.key); a = a.parent) { saved.add(a.key); out.tree.push({ key: a.key, q: a.q, ask: clip(a.ask || a.q, 2000), kind: a.kind || null, tparent: a.parent ? a.parent.key : null, seq: a.seq || 0 }); }
   }
-  for (const p of pops) out.pops.push({ tab: p.tab || TAB_MAIN, ids: p.ids, board: p.board || undefined, thread: p.thread.map(x => ({ q: x.q, a: x.a })), min: p.min, at: p.at });
+  for (const p of pops) out.pops.push({ tab: p.tab || TAB_MAIN, ids: p.ids, board: p.board || undefined, thread: p.board ? [] : p.thread.map(x => ({ q: x.q, a: x.a })), min: p.min, at: p.at });
   return out.live || out.forks.length || out.held.length || out.pops.length ? out : null;
 }
 // saved when it changes (checked a few times a second) and once more as the page closes
@@ -250,16 +250,7 @@ function restorePop(s) {
   withTab(s.tab, () => openAskPop(ids, s.board && Array.isArray(s.at) ? s.at : null));   // synchronous: builds it against its own tab's drawings
   if (document.activeElement && document.activeElement.closest && document.activeElement.closest('.askPop')) document.activeElement.blur();
   const p = pops[pops.length - 1]; if (!p || p.tab !== s.tab) return;
-  const log = p.el.querySelector('.apLog');
-  for (const x of (Array.isArray(s.thread) ? s.thread : []).slice(-20)) {
-    const item = { q: String(x.q || ''), a: String(x.a || '') }; p.thread.push(item);
-    const qd = document.createElement('div'); qd.className = 'apQ'; qd.textContent = item.q;
-    const ad = document.createElement('div'); ad.className = 'apA';
-    if (!item.a) { ad.classList.add('err'); ad.textContent = 'Interrupted by the reload. Ask again.'; }
-    else if (/^\(Handed to the teacher/.test(item.a) || /^\(Asked to draw it/.test(item.a)) { ad.classList.add('handoff'); ad.textContent = item.a.replace(/^\(|\)$/g, ''); }
-    else ad.innerHTML = mdToHtml(item.a);
-    log.append(qd, ad); log.hidden = false;
-  }
+  if (!s.board) for (const x of (Array.isArray(s.thread) ? s.thread : []).slice(-20)) { const item = { q: String(x.q || ''), a: String(x.a || '') }; p.thread.push(item); popItem(p, item); }   // the Super Teacher's thread is the session's (openAskPop shows it)
   if (Array.isArray(s.at) && s.at.length === 2) p.at = [num(s.at[0], p.at[0]), num(s.at[1], p.at[1])];
   placePop(p);
   if (s.min) minimisePop(p);

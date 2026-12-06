@@ -301,7 +301,7 @@ window.Voice = (() => {
   }
   function resume() {
     if (!paused) return; paused = false;
-    stopReading();   // the lesson carries on: a read-aloud answer makes way (one voice at a time)
+    stopReading(false);   // the lesson carries on: a read-aloud answer makes way (one voice at a time; not the Super Teacher's, which holds the lesson itself)
     if (ctx && ctx.state !== 'closed') resumeCtx(ctx);
     resumeWaiters.splice(0).forEach(f => f());
   }
@@ -309,7 +309,7 @@ window.Voice = (() => {
   function position() { return current && current.h ? { h: current.h, at: at(current) } : null; }
   function stop() {
     epoch++;
-    stopReading();   // Stop, Off / mute, a new question, a preview: a read-aloud answer stops too
+    stopReading(false);   // Stop, Off / mute, a new question, a preview: a read-aloud answer stops too (not the Super Teacher's: only its popup's ✕ ends it)
     wantQ.length = 0;            // lines not started yet are voiced again when (if) they are played
     if (current) { const c = current; current = null; c.stop(); }
     speakingNow = false;
@@ -368,7 +368,9 @@ window.Voice = (() => {
     }
     return out;
   }
-  function readAloud(text) {
+  // keep: the Super Teacher's answer (supert.js), which a lesson that goes on or a new question does not stop.
+  // endAfterSentence(): stop once the sentence being said ends (a steer); said(): the sentences said so far
+  function readAloud(text, { keep = false } = {}) {
     stopReading();
     if (pvSrc) { try { pvSrc.stop(); } catch {} pvSrc = null; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -377,28 +379,57 @@ window.Voice = (() => {
     const parts = chunks(text);
     if (!parts.length) throw new Error('nothing to read aloud');
     const ctxRa = ra;
-    const me = raCur = { stopped: false, src: null, wake: null };
+    const me = raCur = { stopped: false, src: null, wake: null, keep, end: false, n: 0 };
     const halted = new Promise(r => { me.halt = r; });   // a stop while a sentence is still being made ends at once
     me.stop = () => { me.stopped = true; me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
     log('read aloud:', parts.length, 'sentence(s) with', voiceName());
     me.done = (async () => {
       let next = synthKokoro(parts[0]); next.catch(() => {});
+      while (raHold) await raHold;
       if (!(await running(ctxRa))) throw new Error('the browser is blocking sound (audio is ' + ctxRa.state + '): click the page and try again');
-      for (let i = 0; i < parts.length && !me.stopped; i++) {
+      for (let i = 0; i < parts.length && !me.stopped && !me.end; i++) {
         const got = await Promise.race([withTimeout(next, 120000), halted]);
-        if (me.stopped) break;
+        if (me.stopped || me.end) break;
         if (i + 1 < parts.length) { next = synthKokoro(parts[i + 1]); next.catch(() => {}); }
+        while (raHold && !me.stopped && !me.end) await Promise.race([raHold, halted]);   // (halted stays resolved after a stop or end)
+        if (me.stopped || me.end) break;
+        me.sounding = true;
         const buf = stretchBuf(got.buf, rate / got.g), src = me.src = ctxRa.createBufferSource();
         src.buffer = buf; src.connect(ctxRa.destination);
-        await new Promise(r => { me.wake = r; src.onended = r; setTimeout(r, (buf.duration + 1.5) * 1000); src.start(0); });
+        // the fallback end counts the context's own clock, which stands still while the reading is paused (Z held)
+        const t0 = ctxRa.currentTime;
+        await new Promise(r => { me.wake = r; src.onended = r; const end = () => { if (ctxRa.currentTime - t0 >= buf.duration + 1.5) r(); else me.tm = setTimeout(end, 500); }; me.tm = setTimeout(end, 500); src.start(0); });
+        clearTimeout(me.tm);
+        me.n = i + 1;
       }
     })().finally(() => { if (raCur === me) raCur = null; });
-    return { done: me.done, stop: me.stop };
+    return { done: me.done, stop: me.stop, endAfterSentence: () => { me.end = true; me.halt(null); }, said: () => parts.slice(0, me.n), parts };
   }
-  function stopReading() { if (raCur) { raCur.stop(); raCur = null; } }
+  // from a click or key press: makes the reading context now, so a reading started later (the Super Teacher's answer
+  // once it arrives) may sound in Safari
+  function primeReading() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!ra || ra.state === 'closed') ra = new AC();
+    ra.resume().catch(() => {});
+    try { const s = ra.createBufferSource(); s.buffer = ra.createBuffer(1, 1, 22050); s.connect(ra.destination); s.start(0); } catch {}
+  }
+  // Z held: the reading holds still (a sentence playing is suspended, the next one waits) until resumeReading
+  let raHold = null;
+  function pauseReading() {
+    if (raHold) return;
+    let open; raHold = new Promise(r => { open = r; }); raHold.open = open;
+    if (raCur && raCur.sounding && ra && ra.state === 'running') ra.suspend().catch(() => {});
+    if (raCur) log('read aloud: paused');
+  }
+  function resumeReading() {
+    const h = raHold; raHold = null; if (!h) return;
+    if (ra && ra.state === 'suspended') ra.resume().catch(() => {});
+    h.open();
+  }
+  function stopReading(all = true) { if (raCur && (all || !raCur.keep)) { raCur.stop(); raCur = null; } }
 
   return {
-    configure, enabled, unlock, prepare, prefetch, ready, play, stop, position, pause, resume, speakable, describe, preview, setRate, readAloud, stopReading,
+    configure, enabled, unlock, prepare, prefetch, ready, play, stop, position, pause, resume, speakable, describe, preview, setRate, readAloud, stopReading, primeReading, pauseReading, resumeReading,
     speaking: () => speakingNow,
     status: () => status,
     device: () => 'server',

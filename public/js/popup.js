@@ -56,11 +56,11 @@ function openAskPop(ids, at) {
   el.innerHTML = `<div class="apHead"><button type="button" class="apTitle"></button><button type="button" class="apMin" title="Minimise (Esc)" aria-label="Minimise">–</button><button type="button" class="apX" title="Close" aria-label="Close">✕</button></div>
 <div class="apLog" aria-live="polite" hidden></div>
 <form class="apForm"><textarea rows="1" placeholder="Ask a quick question…" aria-label="Your question"></textarea><button type="submit" class="apSend" title="Ask (↵)" aria-label="Ask">➤</button></form>`;
-  const p = { el, key, ids, names, board, thread: [], abort: null, at: [0, 0], min: false, unread: false, tab: activeTab };
+  const p = { el, key, ids, names, board, thread: board ? stState().thread : [], waiting: [], abort: null, at: [0, 0], min: false, unread: false, tab: activeTab };   // the whole board's popup is the Super Teacher's, with its own saved thread (supert.js)
   const title = el.querySelector('.apTitle');
-  title.textContent = board ? '💬 The whole board' : ids.length > 1 ? `💬 ${ids.length} drawings: ${names.map(n => `“${n}”`).join(', ')}` : `💬 “${names[0]}”`;
-  title.title = board ? 'Ask about everything on this board' : 'Ask about ' + names.join(', ');
-  if (board) { el.classList.add('board'); el.querySelector('textarea').placeholder = 'Ask about anything on the board…'; }
+  title.textContent = board ? '🎓 Super Teacher' : ids.length > 1 ? `💬 ${ids.length} drawings: ${names.map(n => `“${n}”`).join(', ')}` : `💬 “${names[0]}”`;
+  title.title = board ? 'The Super Teacher: knows the whole lesson and board, answers aloud without drawing (hold Z to ask by voice)' : 'Ask about ' + names.join(', ');
+  if (board) { el.classList.add('board'); el.querySelector('textarea').placeholder = 'Ask the Super Teacher… (or hold Z and talk)'; }
   title.onclick = () => p.min ? expandPop(p) : minimisePop(p);
   el.querySelector('.apMin').onclick = () => minimisePop(p, true);
   el.querySelector('.apX').onclick = () => closePop(p);
@@ -73,12 +73,14 @@ function openAskPop(ids, at) {
   el.addEventListener('pointerdown', () => { el.style.zIndex = ++popZ; });
   el.querySelector('.apForm').addEventListener('submit', e => {
     e.preventDefault();
-    const q = input.value.trim(); if (!q || p.abort) return;
+    const q = input.value.trim(); if (!q || (p.abort && !p.board)) return;
+    Voice.primeReading();   // the click or Enter is the gesture Safari needs to let the answer be read aloud later
     input.value = ''; fit(); askQuick(p, q);
   });
   $('#boardWrap').appendChild(el); pops.push(p);
   el.style.zIndex = ++popZ;
   if (board) { p.at = at || boardPoint(...popSpot($('#boardWrap'))); placePop(p); } else anchorPop(p);
+  if (board) for (const x of p.thread.slice(-20)) popItem(p, x);   // the Super Teacher's conversation so far
   input.focus({ preventScroll: true });
   dlog('ask popup: open about', board ? 'the whole board' : names.map(n => JSON.stringify(n)).join(', '), '·', pops.length, 'popup(s)');
 }
@@ -120,11 +122,23 @@ function expandPop(p) {
 function closePop(p) {
   if (p.abort) p.abort.abort();
   if (speakingBtn && p.el.contains(speakingBtn)) Voice.stopReading();
+  if (p.board) stClosed(p);   // ✕ ends the Super Teacher's answer: its streaming, its reading and the questions waiting
   p.el.remove(); pops.splice(pops.indexOf(p), 1);
   dlog('ask popup: closed after', p.thread.length, 'question(s)');
   $('#boardWrap').focus({ preventScroll: true });
 }
-function closeAllPops() { if (speakingBtn) Voice.stopReading(); while (pops.length) { const p = pops.pop(); if (p.abort) p.abort.abort(); p.el.remove(); } }
+// an earlier question and its answer, shown again (a reload, the Super Teacher's popup opened again)
+function popItem(p, item) {
+  const log = p.el.querySelector('.apLog');
+  const qd = document.createElement('div'); qd.className = 'apQ'; qd.textContent = item.q;
+  const ad = document.createElement('div'); ad.className = 'apA';
+  if (!item.a) { ad.classList.add('err'); ad.textContent = 'Interrupted. Ask again.'; }
+  else if (/^\(Handed to the teacher/.test(item.a) || /^\(Asked to draw it/.test(item.a)) { ad.classList.add('handoff'); ad.textContent = item.a.replace(/^\(|\)$/g, ''); }
+  else ad.innerHTML = mdToHtml(item.a);
+  log.append(qd, ad); log.hidden = false;
+  if (item.a && !ad.classList.contains('handoff')) addSpeakBtn(p, ad, item.a);
+}
+function closeAllPops() { Voice.stopReading(); stReset(); while (pops.length) { const p = pops.pop(); if (p.abort) p.abort.abort(); p.el.remove(); } }
 
 // what the model gets: the drawings themselves, what touches or sits around them, what the teacher said while
 // drawing them, the lesson and the last few chat messages, then this popup's own thread
@@ -160,30 +174,6 @@ function askContext(ids) {
   return lines.join('\n');
 }
 // the whole board: every drawing (in full), what the teacher said through the lesson, and the chat
-function boardAskContext() {
-  const lines = [`Lesson: ${lesson ? lesson.topic : ''}`];
-  const list = [...objs.values()];
-  if (!list.length) lines.push('\nTHE BOARD IS EMPTY.');
-  else {
-    lines.push(`\nEVERYTHING ON THE BOARD (${list.length} drawing${list.length > 1 ? 's' : ''}${list.length > 150 ? ', last 150 shown' : ''}), in the order drawn:`);
-    list.slice(-150).forEach(o => lines.push('- ' + objLine(o, true)));
-  }
-  const said = steps.filter(s => s.by === 'teacher' && s.say).map(s => s.say);
-  if (said.length) { lines.push(`\nWHAT THE TEACHER SAID WHILE DRAWING IT, IN ORDER${said.length > 60 ? ' (latest 60)' : ''}:`); said.slice(-60).forEach(s => lines.push('- ' + clip(s, 300))); }
-  const recent = chat.filter(m => (m.role === 'user' || m.role === 'assistant') && m.text).slice(-8);
-  if (recent.length) { lines.push('\nTHE LESSON CHAT, LATEST MESSAGES:'); recent.forEach(m => lines.push(`${m.role === 'user' ? 'Learner' : 'Teacher'}: ${clip(m.text, 500)}`)); }
-  const sel = [...selection].filter(id => objs.has(id));
-  if (sel.length) lines.push('\nSELECTED RIGHT NOW (only a hint; the question is about the whole board): ' + sel.map(id => `${id} (${nameOf(id)})`).join(', '));
-  lines.push('\nLAYOUT:\n' + boardSummary().split('\n').filter(l => !l.startsWith('- ') && !l.startsWith('Objects on the board')).join('\n'));
-  return lines.join('\n');
-}
-const BOARD_ASK_SYSTEM = `You answer a learner's quick question about a teaching whiteboard as a whole, in a small popup they opened on an empty part of the board. Everything drawn on the board, what the teacher said while drawing it and the latest chat are given below. The question can be about any of it: the big picture, how the parts connect, what to look at first, a summary, or any one drawing; refer to the drawings by their own names, numbers and labels so the learner can find them.
-Answer short and direct: usually 2 to 6 sentences, a short list only when it truly helps (for example a walk through the parts in order). Lead with the answer itself, no preamble, no restating the question. Use Markdown where it helps (**bold** for the key term, short - lists); no tables or images. For maths use inline LaTeX between single dollar signs, like $W_1 x + b$.
-You cannot draw here, but the teacher can. When the learner asks for a drawing, diagram, picture, visual or worked explanation on the board (for example "draw it", "show me with a diagram", "explain it on the board", "visualise this"), do not answer it yourself: hand it to the teacher by replying with exactly one JSON line and nothing else:
-{"handoff":"<the question for the teacher, as the learner asking it in the first person (\"Draw …\", \"Show me …\"), written to stand on its own: name the drawings it is about and what the learner wants explained or drawn, including anything from this popup's thread it depends on>","note":"<one short sentence to the learner saying what the teacher will draw>"}
-Write both in the language of the learner's question. Hand off only when the learner asks for something to be drawn or shown on the board. Otherwise answer in text, never write drawing commands or board code, and if the question really needs a full drawn explanation, give the short answer and add one line saying they can ask "draw it" here to have the teacher draw it.
-If the board is empty, say so briefly and answer from the lesson and chat if you can. Follow-up questions in this popup continue the same thread. Answer in the language of the learner's question.
-When a WEB SEARCH CONTEXT block is given with the question, use it for anything current or recent, prefer it over memory, and cite the sources you used as Markdown links like [site](https://…) at the end of the sentence.`;
 const ASK_SYSTEM = `You answer a learner's quick question about one or more drawings on a teaching whiteboard, in a small popup next to them. The drawings, what they connect to, what is near them and what the teacher said while drawing them are given below; use them to know exactly what the learner is pointing at, and use the drawing's own names, numbers and labels.
 Answer short and direct: usually 2 to 5 sentences, a short list only when it truly helps. Lead with the answer itself, no preamble, no restating the question. Use Markdown where it helps (**bold** for the key term, short - lists); no tables or images. For maths use inline LaTeX between single dollar signs, like $W_1 x + b$.
 You cannot draw here, but the teacher can. When the learner asks for a drawing, diagram, picture, visual or worked explanation on the board (for example "draw it", "show me with a diagram", "explain it on the board", "visualise this"), do not answer it yourself: hand it to the teacher by replying with exactly one JSON line and nothing else:
@@ -224,28 +214,42 @@ function handToTeacher(p, item, h, ad, ids) {
   else ask(h.q, 'fork', { ids, via: 'popup', newTab: { tab: p.tab, obj: ids[0] } });
 }
 
-async function askQuick(p, q) {
+// opts.z: asked by holding Z (the lesson stays paused until it has been read: supert.js). A question to the Super
+// Teacher while its last answer still streams or is read steers it: that one ends (reading at its sentence's end)
+async function askQuick(p, q, opts = {}) {
   const log = p.el.querySelector('.apLog'), send = p.el.querySelector('.apSend');
   const note = text => { log.hidden = false; const d = document.createElement('div'); d.className = 'apA err'; d.textContent = text; log.appendChild(d); };
   const ids = p.ids.filter(id => objs.has(id));
   if (!p.board && !ids.length) { note('Those drawings are no longer on the board.'); return; }
-  const item = { q, a: '' }; p.thread.push(item);
+  let steer = '';
+  if (p.board) {
+    const prev = p.thread[p.thread.length - 1];
+    const cut = stCutReading();
+    if (p.abort && prev && !prev.done) { prev.steered = true; p.abort.abort(); p.abort = null; steer = stSteerNote(prev); dlog('super teacher: steered while its answer was streaming'); }
+    else if (cut) steer = stSteerNote(cut);
+  }
+  const item = { q, a: '', z: !!opts.z, toJSON() { return { q: this.q, a: this.a, folded: this.folded || undefined }; } }; p.thread.push(item);
+  if (p.board && !item.z && stv.hold) { item.z = true; stHoldTake(null); }   // typed while a Z question is waiting: the lesson waits for this one too
   log.hidden = false;
   const qd = document.createElement('div'); qd.className = 'apQ'; qd.textContent = q; log.appendChild(qd);
   const ad = document.createElement('div'); ad.className = 'apA thinking'; ad.innerHTML = '<span class="apDots">thinking<i>.</i><i>.</i><i>.</i></span>'; log.appendChild(ad);
   log.scrollTop = log.scrollHeight; placePop(p);
   const ac = p.abort = new AbortController(); send.disabled = true; p.el.classList.add('busy');
   const model = settings.model || (models[0] && models[0].id), eff = currentEffort();
-  const messages = [{ role: 'system', content: p.board ? BOARD_ASK_SYSTEM + '\n\n' + boardAskContext() : ASK_SYSTEM + '\n\n' + askContext(ids) }];
-  p.thread.slice(0, -1).forEach(t => { messages.push({ role: 'user', content: t.q }); messages.push({ role: 'assistant', content: t.a || '(no answer)' }); });
-  messages.push({ role: 'user', content: q });
-  dlog('ask popup: asking', JSON.stringify(clip(q, 120)), '· about', p.board ? 'the whole board' : ids.join(','), '· model', model, eff, '· follow-up', p.thread.length - 1);
+  let messages;
+  if (p.board) messages = stMessages(q, steer);
+  else {
+    messages = [{ role: 'system', content: ASK_SYSTEM + '\n\n' + askContext(ids) }];
+    p.thread.slice(0, -1).forEach(t => { messages.push({ role: 'user', content: t.q }); messages.push({ role: 'assistant', content: t.a || '(no answer)' }); });
+    messages.push({ role: 'user', content: q });
+  }
+  dlog(p.board ? 'super teacher: asking' : 'ask popup: asking', JSON.stringify(clip(q, 120)), p.board ? (opts.z ? '· by Z' : '') + (steer ? ' · steers' : '') : '· about ' + ids.join(','), '· model', model, eff, '· follow-up', p.thread.length - 1, '· about', tokensOf(messages), 'tokens');
   const t0 = performance.now();
   let painted = 0;
   const dots = text => { ad.innerHTML = '<span class="apDots"></span>'; ad.firstChild.textContent = text; ad.firstChild.insertAdjacentHTML('beforeend', '<i>.</i><i>.</i><i>.</i>'); };
   const paint = () => { if (maybeHandoff(item.a)) return; painted = item.a.length; ad.classList.remove('thinking'); ad.innerHTML = mdToHtml(item.a); const nearEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40; if (nearEnd) log.scrollTop = log.scrollHeight; };
   try {
-    const session = (lesson ? lesson.session : 'wbt') + '-ask';
+    const session = (lesson ? lesson.session : 'wbt') + (p.board ? '-st' : '-ask');
     const searched = await popupSearch(messages, model, session, ac.signal, dots, qd);
     if (searched) dots('thinking');
     await streamText(model, eff === 'auto' ? null : eff, session, messages, ac.signal, searched, delta => {
@@ -255,16 +259,29 @@ async function askQuick(p, q) {
     if (h) handToTeacher(p, item, h, ad, ids);
     else if (!item.a.trim()) { item.a = ''; ad.classList.remove('thinking'); ad.classList.add('err'); ad.textContent = 'No answer came back. Try asking again.'; }
     else { if (maybeHandoff(item.a)) { painted = item.a.length; ad.classList.remove('thinking'); ad.innerHTML = mdToHtml(item.a); } else paint(); }
+    item.done = true;
     if (!h && item.a.trim()) addSpeakBtn(p, ad, item.a);
-    dlog('ask popup: answered in', Math.round(performance.now() - t0), 'ms,', item.a.length, 'chars');
+    dlog(p.board ? 'super teacher: answered in' : 'ask popup: answered in', Math.round(performance.now() - t0), 'ms,', item.a.length, 'chars');
+    if (p.board) {
+      if (h) { if (item.z) stHoldDone('handed to the teacher, whose answer plays when it is ready', false); }
+      else if (item.a.trim()) { stNote(q, item.a); saveSoon(); stSpeak(p, item, ad).then(() => { if (item.z) stHoldDone('read aloud'); }); }
+      else if (item.z) stHoldDone('no answer', false);
+    }
   } catch (e) {
-    if (ac.signal.aborted) return;
+    item.done = true;
+    if (ac.signal.aborted) {
+      if (item.steered && item.a.trim()) { paint(); ad.classList.add('steered'); }
+      else if (item.steered) { ad.classList.remove('thinking'); ad.classList.add('err'); ad.textContent = 'Replaced by your next question.'; }
+      if (item.z) stHoldDone('steered', false);
+      return;
+    }
     if (unloading) await afterUnload();   // the page is going away (base.js)
     ad.classList.remove('thinking'); ad.classList.add('err'); ad.textContent = 'Could not answer: ' + (e.message || e);
-    dlog('ask popup: failed', String(e.message || e));
+    dlog(p.board ? 'super teacher: failed' : 'ask popup: failed', String(e.message || e));
+    if (item.z) stHoldDone('failed: the lesson stays paused', false);
   } finally {
     if (p.abort === ac) { p.abort = null; send.disabled = false; p.el.classList.remove('busy'); }
-    if (pops.includes(p)) { if (p.min) { p.unread = true; p.el.classList.add('unread'); } else p.el.querySelector('textarea').focus({ preventScroll: true }); }
+    if (pops.includes(p)) { if (p.min) { p.unread = true; p.el.classList.add('unread'); } else if (!opts.z) p.el.querySelector('textarea').focus({ preventScroll: true }); }   // asked with Z: the board keeps the keys
   }
 }
 // 🔊 under a finished answer: reads it aloud in the voice chosen in Settings (click again to stop). A talking
@@ -391,7 +408,7 @@ async function streamText(model, effort, session, messages, signal, search, onDe
 const KEYS = [
   ['Lesson', [['Play / pause', ['Space'], ['S']], ['Previous step', ['←'], ['A']], ['Next step', ['→'], ['D']], ['Teach slower', ['J']], ['Normal speed', ['K']], ['Teach faster', ['L']]]],
   ['Board', [['Draw on the board yourself (on / off)', ['W']], ['Zoom to fit everything', ['T']], ['Full screen', ['F']], ['Hide / show the chat', ['C']], ['Erase the selected drawing', ['Delete']], ['Clear the selection', ['Esc']]]],
-  ['Session', [['New session', ['N']], ['Open sessions', ['O']], ['Rename this session', ['R']], ['Speak a question (hold: pauses; let go to send)', ['E']], ['Speak to steer the answer (hold: pauses; let go to steer)', ['Q']], ['Jump to the chat box', ['Tab']], ['Back to the board from chat', ['Esc']]]],
+  ['Session', [['New session', ['N']], ['Open sessions', ['O']], ['Rename this session', ['R']], ['Speak a question (hold: pauses; let go to send)', ['E']], ['Speak to steer the answer (hold: pauses; let go to steer)', ['Q']], ['Ask the Super Teacher by voice (hold: pauses until it has answered aloud)', ['Z']], ['Jump to the chat box', ['Tab']], ['Back to the board from chat', ['Esc']]]],
   ['Mouse', [['Pan', ['Scroll']], ['Zoom', [/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl', 'Scroll']], ['Explain what is inside a drawing', ['Double-click']], ['Ask about a drawing, or the whole board', ['Right-click']]]],
   ['Help', [['Show these shortcuts', ['?']]]],
 ];
@@ -452,6 +469,7 @@ document.addEventListener('keydown', e => {
   if (k === 'e' && !typing && plain) { e.preventDefault(); if (!e.repeat) dictateDown('E'); return; }
   // Q (held): the same, but letting go steers, as ⌘/Ctrl+Enter or ↪ Steer does
   if (k === 'q' && !typing && plain) { e.preventDefault(); if (!e.repeat) dictateDown('Q', 'steer'); return; }
+  if (k === 'z' && !typing && plain) { e.preventDefault(); if (!e.repeat) dictateDown('Z', 'super'); return; }
   // T zooms to fit everything on the board, the same as ⤢ Fit
   // W: the learner's pen on / off (the ✏️ Draw button)
   if (k === 'w' && !typing && plain && !e.repeat) { e.preventDefault(); dlog('user: W → draw', penMode ? 'off' : 'on'); $('#penBtn').click(); return; }
