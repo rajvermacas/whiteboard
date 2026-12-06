@@ -25,6 +25,9 @@ function todoPlan(turn, op) {
   const full = todoPlans(turn);
   const tasks = v => (Array.isArray(v) ? v : [v]).map(x => clip(str(x, 300).trim(), 90)).filter(Boolean);
   let t = lesson.todo;
+  // a plan shown first waits for the go-ahead: nothing is marked doing or done on it before then (an outline answer
+  // sometimes writes todo marks anyway); planOutline and planGoAhead (teacher.js) change it themselves
+  if (t && t.awaitGo && !op.new && (op.doing != null || op.done != null)) { dlog('todo: marks ignored, the plan waits for the go-ahead'); return null; }
   // an answer works on the list it first wrote to: once a newer answer (a steer that changed the topic) has replaced
   // that list, the older answer's lines no longer change the new one
   // (a steer works on the list of the answer it replaces, even one written after the steer was asked)

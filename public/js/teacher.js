@@ -338,7 +338,7 @@ async function searchFirst(messages, model, ub, status, signal, own, turn, effor
   const t0 = Date.now(), plan = await post('plan');
   const asked = plan.agent && plan.agent.use;
   dlog('web search plan:', `${plan.search ? (plan.exact ? 'exact facts' : 'search') : 'no search'} via ${plan.via || '-'} ${JSON.stringify(plan.queries || [])}${plan.tab ? ` · new tab “${plan.tab}”` : ''}${asked ? ` · agent${plan.agent.repeat ? ' (second opinion: asked again)' : ''} asked for${plan.agent.model ? ' on ' + plan.agent.model : ''}${plan.agent.effort ? ' · ' + plan.agent.effort : ''}` : ''}`, `${Date.now() - t0}ms`);
-  if (turn && plan.tab && !turn.goAhead && openAskedTab(turn, clip(plan.tab, 40))) ownBoardNote(messages, turn, 'I asked for a new tab');   // the go-ahead stays on its plan's board
+  if (turn && plan.tab && !turn.planWaits && openAskedTab(turn, clip(plan.tab, 40))) ownBoardNote(messages, turn, 'I asked for a new tab');   // the go-ahead stays on its plan's board
   // asked again about the same thing: the agent gives a second opinion on the teacher's earlier answer
   if (asked && plan.agent.repeat) { const at = turn && turn.askCtx && turn.askCtx.at; noteSignal('again', at ? at.said[at.said.length - 1] : lineNow(), own); }
   if (asked) return { searched: false, agent: { ...agentModelFor(plan.agent, model, effort), mode: plan.agent.repeat ? 'second' : '' } };
@@ -455,7 +455,10 @@ async function sendQ(q, opts, opened) {
   // the go-ahead for a plan shown first stays on the board of that plan (it starts the lesson there)
   turn.goAhead = goAheadQ(q);
   if (turn.goAhead) dlog('plan: this message is the go-ahead for the plan shown first');
-  if ((opts.aside || opts.side) && !into && !opts.steer && !turn.goAhead && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
+  // while a plan shown first waits, a question stays on its board: a typed reply may be its go-ahead (the teacher
+  // decides that only in its answer), and the plan is taught where it was shown
+  turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);
+  if ((opts.aside || opts.side) && !into && !opts.steer && !turn.planWaits && openAskedTab(turn, clip(q, 40))) { turn.sideTab = true; ownBoardNote(messages, turn, 'it answers a side question'); }
   renderChips(); saveSoon();
 
   let model = settings.model || (models[0] && models[0].id);
