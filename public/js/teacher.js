@@ -225,8 +225,9 @@ const shortOfPlan = turn => (turn.saidLines || 0) < Math.ceil(wantSays(turn) * 0
 // An explain or deep answer that stopped well short of its own plan goes on once, from where it stopped: the learner
 // should not have to ask follow-ups to get the rest of what the plan promised. One go-on per answer (turn.goOn is saved
 // with it), so a reload in the middle of the go-on asks for the rest, never for a second go-on.
-async function goOnOnce(turn, messages, opts, content) {
+async function goOnOnce(turn, messages, opts, content, signal) {
   turn.goOn = true;
+  await untilLive(turn, signal);
   dlog(`a ${turn.depth} answer stopped after`, turn.saidLines || 0, 'lines (plan wants', wantSays(turn) + '+, asks again under', Math.ceil(wantSays(turn) * 0.75) + '): asking it to go on ·', String(content || '').length, 'chars · ends', JSON.stringify(String(content || '').trim().slice(-160)));
   const more = messages.concat(
     { role: 'assistant', content: String(content || '').slice(-12000) || '(no answer)' },
@@ -479,9 +480,9 @@ async function sendQ(q, opts, opened) {
     // of the main answer is the lesson itself now, so it goes on like a main answer. One still waiting to take over
     // goes on too (another answer taking over meanwhile changed gen, not its place)
     // only when clearly short (under 3/4 of the plan's lines), and never twice for one answer (turn.goOn)
-    if (!turn.goOn && shortOfPlan(turn) && !myAbort.signal.aborted && (run.gen === gen || pendingHeld.has(turn))) {
+    if (!turn.goOn && shortOfPlan(turn) && !myAbort.signal.aborted && stillPlays(turn, run)) {
       linkStatus = { title: 'Going on' }; showThinking();
-      const r2 = await goOnOnce(turn, messages, opts, r1.content);
+      const r2 = await goOnOnce(turn, messages, opts, r1.content, myAbort.signal);
       modelApplied = r2.model || modelApplied;
       answer += '\n' + r2.content; turn.answer = answer; r1 = { ...r1, content: r1.content + '\n' + r2.content };
     }
@@ -490,9 +491,10 @@ async function sendQ(q, opts, opened) {
     turn.saidByAnswer = turn.saidLines || 0;
     // The teacher must teach by drawing. If the answer was mostly talk, ask once for the picture.
     const shape = shapeOf(turn);   // decided once, before the follow-up: its own say lines cannot change it
-    if ((turn.pics || 0) < (DEPTH_LIMITS[shape] || DEPTH_LIMITS.explain).minPics && !myAbort.signal.aborted && run.gen === gen) {
+    if ((turn.pics || 0) < (DEPTH_LIMITS[shape] || DEPTH_LIMITS.explain).minPics && !myAbort.signal.aborted && stillPlays(turn, run)) {
       dlog(`a ${shape} answer had only`, turn.pics || 0, 'pictures: asking for a drawing');
       linkStatus = { title: 'Drawing' }; showThinking();
+      await untilLive(turn, myAbort.signal);
       const follow = messages.concat(
         { role: 'assistant', content: r1.content.slice(0, 6000) || '(no answer)' },
         { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, sketch, parts, cycle, venn, pie, axes, solid, axes3d, tokens, arrows, frames, braces, schedule, graph…, whichever fit the idea) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
@@ -571,14 +573,23 @@ async function sendQ(q, opts, opened) {
 // the answer already reached does not drop the repair. It never fails the answer: the answer is complete, only this
 // optional repair pass can fail, and that is one note in the chat (or nothing, when the learner stopped it).
 // messages: the answer's conversation, or a function that builds it (after a reload's replay, once that is done)
+// an answer that will still be played: the live one, one waiting to take over, or one set aside (a side question, the
+// learner switching tabs or looking back) that ▶ continues later. Its go-on and drawing repair are still worth asking for
+const stillPlays = (turn, run) => run.gen === gen || pendingHeld.has(turn) || forks.some(f => f.turn === turn);
+// a follow-up request of an answer describes its board (BOARD NOW). While the learner looks back on that board, it
+// holds a replayed step, not the live one (timeline.js enterScrub): wait until they are back on the live board
+async function untilLive(turn, signal) {
+  while (scrub && (!turn.tab || turn.tab === activeTab) && !signal.aborted) await sleep(300);
+}
 async function fixDrawings({ turn, answer, messages, opts, signal, status = () => {} }) {
   const rejected = (turn.rejected || []).splice(0);
-  if (!rejected.length || signal.aborted || !(opts.run.gen === gen || pendingHeld.has(turn))) return null;
+  if (!rejected.length || signal.aborted || !stillPlays(turn, opts.run)) return null;
   dlog(rejected.length, 'drawing command(s) rejected: sent back to be fixed');
   status({ title: 'Fixing a drawing' });
   let r;
   try {
     const base = typeof messages === 'function' ? await messages() : messages;
+    await untilLive(turn, signal);
     if (signal.aborted) return null;
     const fix = base.concat(
       { role: 'assistant', content: String(answer || '').slice(-12000) || '(no answer)' },

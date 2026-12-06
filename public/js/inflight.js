@@ -188,7 +188,7 @@ async function continueStream(t) {
     if (!ac.signal.aborted && !t.goOn && shortOfPlan(t)) {
       // its lines are already in, so a failed go-on is not "the answer is lost": the plan keeps only what it taught
       try {
-        const r2 = await goOnOnce(t, typeof conv === 'function' ? await conv() : conv, opts, answer);
+        const r2 = await goOnOnce(t, typeof conv === 'function' ? await conv() : conv, opts, answer, ac.signal);
         answer += '\n' + r2.content; t.answer = answer;
       } catch (e) {
         if (e.name === 'AbortError' || ac.signal.aborted) return;
