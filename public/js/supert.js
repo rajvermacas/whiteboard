@@ -170,10 +170,11 @@ function stHoldDone(why, resume = true) {
 // ▶ while the Super Teacher reads: the learner chose the lesson. The reading stops at once and nothing more of it (or of
 // answers still waiting to be read) is read until they ask the Super Teacher again; that question goes on from where
 // it was cut (stCutReading returns it once)
-function stInterrupt() {
+// (steer false: ■ or a new lesson question ended a paused reading: the next question to it is just a question)
+function stInterrupt(steer = true) {
   if (!stv.reading || !stv.readingItem) return false;
   const item = stv.readingItem, r = stv.reading;
-  item.cut = r; item.interrupted = true; stv.cutByPlay = item;
+  if (steer) { item.cut = r; item.interrupted = true; stv.cutByPlay = item; } else item.ended = true;
   for (const p of pops) if (p.board) for (const x of p.thread) if (x !== item && x.done && !x.readStarted && !x.ended && !x.handoff) x.ended = true;
   r.stop();
   dlog('super teacher: ▶ pressed while it read: its reading stops; the lesson plays (asking it again goes on from there)');

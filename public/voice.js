@@ -416,7 +416,7 @@ window.Voice = (() => {
   function primeReading() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!ra || ra.state === 'closed') ra = new AC();
-    ra.resume().catch(() => {});
+    if (!(raCur && raCur.paused)) ra.resume().catch(() => {});   // a reading paused by its button stays paused
     try { const s = ra.createBufferSource(); s.buffer = ra.createBuffer(1, 1, 22050); s.connect(ra.destination); s.start(0); } catch {}
   }
   // Z held: the reading holds still (a sentence playing is suspended, the next one waits) until resumeReading
