@@ -196,7 +196,7 @@ function applyPlan(turn, plan, replay) {
   const parts = (starts && named.length < 2 ? t.items.filter(x => x.s !== 'dropped').map(x => x.task) : named).slice(0, course ? 12 : 8);
   if (parts.length < 2) return null;
   if (replay && turn.planNow) { if (starts && t.awaitGo) { turn.planStarter = true; planGoAhead(t, '(after a reload)'); } return null; }   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
-  let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1 && !(t && t.items[n - 1] && t.items[n - 1].s === 'dropped'));   // never a dropped task
+  let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1 && !(starts && t.items[n - 1] && t.items[n - 1].s === 'dropped'));   // the go-ahead teaches the approved plan: never a task dropped while it waited (the teacher saw it listed)
   const inCourse = !!(t && t.course && todoNext());
   if (inCourse && !course) return null;   // a course with chapters left keeps them: a deep answer inside it (a side question, a steer, a follow-up) is taught but not planned
   if (!starts && !todoPlans(turn)) return null;   // a side answer or a drill never plans the lesson (todo.js)
