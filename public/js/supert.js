@@ -174,9 +174,11 @@ function stSteerNote(item) {
 }
 // the whole-board popup is the Super Teacher's: opened (or brought back) on the current tab
 function stPop() {
-  const key = activeTab + ':*board*';
-  let p = pops.find(x => x.key === key);
-  if (!p) { openAskPop([]); p = pops.find(x => x.key === key); dlog('super teacher: opened by Z'); }
+  const had = pops.some(x => x.key === '*board*');
+  openAskPop([]);   // opens it, or brings the lesson's one Super Teacher popup to this tab
+  const p = pops.find(x => x.key === '*board*');
+  if (!p) throw new Error('the Super Teacher popup did not open');
+  if (!had) dlog('super teacher: opened by Z');
   $('#boardWrap').focus({ preventScroll: true });   // the board keeps the keys: Z again steers, space plays
   return p;
 }
