@@ -32,7 +32,7 @@ function todoPlan(turn, op) {
   if (turn && turn.todoList !== undefined && turn.todoList !== (t && t.id || null)) { dlog('todo: ignored, its list was replaced:', JSON.stringify(op).slice(0, 120)); return null; }
   // a list from a plan's parts is replaced only by another plan: not by a "new" line of the answer that made it, nor,
   // while a course has chapters left, by any answer's own list
-  if (op.new && !op.parts && ((turn && (turn.planParts || (turn.planAsk && t && todoNext()))) || (t && t.course && todoNext()))) { dlog('todo: "new" ignored, the list is a plan\'s parts'); op = { doing: op.doing, done: op.done }; }   // its tasks would repeat the plan's parts
+  if (op.new && !op.parts && ((turn && (turn.planParts || (turn.planAsk && t && todoNext()))) || (t && t.course && todoNext()) || (t && t.awaitGo))) { dlog('todo: "new" ignored, the list is a plan\'s parts'); op = { doing: op.doing, done: op.done }; }   // its tasks would repeat the plan's parts
   if (full && (op.new || !t) && (op.goal || op.add)) {
     t = lesson.todo = { goal: clip(str(op.goal, 300).trim(), 140), items: [], id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), by: turn && turn.key || null };   // id: marks queued for an older list are not applied to this one
     dlog('todo: new list ·', JSON.stringify(t.goal));
@@ -87,7 +87,7 @@ function todoPrompt() {
   if (!t || !t.items.length) return '\nLESSON TO-DO LIST: none yet (start one, see THE LESSON TO-DO LIST).\n';
   const mark = { todo: '[ ]', doing: '[doing]', done: '[done]', dropped: '[dropped]' };
   const left = t.items.filter(x => x.s === 'todo' || x.s === 'doing').length;
-  if (t.awaitGo) return `\nLESSON TO-DO LIST, WAITING FOR THE LEARNER'S GO-AHEAD (the outline you showed; nothing of it is taught yet):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. [ ] ${x.task}`).join('\n')}\nIf this message gives the go-ahead (yes, go ahead, continue, start, sounds good, teach task N, or the like), plan "deep" (or "course" for a whole course) with "go": true and these same tasks as "parts", in this order, and teach. If it changes the outline, answer with a revised "outline". Anything else: answer it, and the outline keeps waiting.\n`;
+  if (t.awaitGo) return `\nLESSON TO-DO LIST, WAITING FOR THE LEARNER'S GO-AHEAD (the outline you showed; nothing of it is taught yet):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. [ ] ${x.task}`).join('\n')}\nIf this message gives the go-ahead (yes, go ahead, continue, start, sounds good, teach task N, or the like), plan ${t.asCourse ? '"course" (it is a course: teach chapter 1)' : '"deep"'} with "go": true and these same tasks as "parts", in this order, and teach. If it changes the outline, answer with a revised "outline". Anything else: answer it, and the outline keeps waiting.\n`;
   return `\n${t.course ? 'COURSE' : 'LESSON'} TO-DO LIST (your plan for this ${t.course ? 'course: its tasks are its chapters, one per answer' : 'lesson'}; ${left ? `${left} task${left > 1 ? 's' : ''} still to teach` : 'no task left to teach'}):\nGoal: ${t.goal || '(not set)'}\n${t.items.map((x, i) => `${i + 1}. ${mark[x.s]} ${x.task}`).join('\n')}\n`;
 }
 

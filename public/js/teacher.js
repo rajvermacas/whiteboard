@@ -174,22 +174,32 @@ function applyPlan(turn, plan, replay) {
   turn.depth = depth;
   dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160), plan.go === true ? '· starts the waiting plan' : '');
   if (depth === 'outline') return planOutline(turn, plan, replay);
-  if (depth !== 'deep' && depth !== 'course') return null;
-  const course = depth === 'course';
+  const t = lesson.todo, waiting = !!(t && t.awaitGo);
   // "1. Introduction" / "Chapter 2: Tables": the number is the list's own, not part of the name
-  const parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean).slice(0, course ? 12 : 8);
+  const named = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean);
+  // the go-ahead for a plan shown first (planOutline): the answer says so ("go"), or it plans as many topics as the
+  // outline has (models reword them and forget "go"). It may come as a steer or a side answer (asked while the outline
+  // still played), never from a drill on its own tab
+  const big = depth === 'deep' || depth === 'course';
+  const starts = waiting && !turn.ownTab && big && (plan.go === true || named.length === t.items.filter(x => x.s !== 'dropped').length);
+  if (waiting && !replay && !big && plan.go === true && !turn.ownTab) { planGoAhead(t, 'with a short answer: the plan goes on by itself from its first task'); return null; }
+  if (!big) return null;
+  if (waiting && !starts) { dlog('plan: a', depth, 'answer while the plan shown first waits: taught, the plan keeps waiting'); return null; }
+  const course = depth === 'course' || (starts && !!t.asCourse);   // a course's outline stays a course
+  if (course) turn.depth = 'course';
+  const parts = (starts && named.length < 2 ? t.items.filter(x => x.s !== 'dropped').map(x => x.task) : named).slice(0, course ? 12 : 8);
   if (parts.length < 2) return null;
-  if (replay && turn.planNow) return null;   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
+  if (replay && turn.planNow) { if (starts) planGoAhead(t, '(after a reload)'); return null; }   // after a reload: the parts it teaches were saved with it (re-deriving could pick the next ones)
   let now = (Array.isArray(plan.now) ? plan.now : [plan.now]).map(n => Math.round(num(n, 0, 0, 12))).filter(n => n >= 1);
-  const t = lesson.todo, inCourse = !!(t && t.course && todoNext()), starts = !!(t && t.awaitGo && plan.go === true && !turn.light);   // the go-ahead for a plan shown first
+  const inCourse = !!(t && t.course && todoNext());
   if (inCourse && !course) return null;   // a course with chapters left keeps them: a deep answer inside it (a side question, a steer, a follow-up) is taught but not planned
-  if (!todoPlans(turn)) return null;   // a side answer or a drill never plans the lesson (todo.js)
+  if (!starts && !todoPlans(turn)) return null;   // a side answer or a drill never plans the lesson (todo.js)
   // the same parts as the plan that made the list (compared with those, not with tasks the teacher reworded or added since)
   const same = !!(t && t.parts) && t.parts.length === parts.length && t.parts.every((x, i) => x.toLowerCase() === parts[i].toLowerCase());
   // going on keeps the list, however this answer words its parts: a course's later chapter, or the plan's own
   // continuation (a list the teacher wrote itself has no parts to compare, and finished tasks must stay finished)
   const goOn = same || starts || (inCourse && course && now.length > 0 && Math.min(...now) > 1) || (!!t && turn.planAsk && todoNext() != null);
-  if (goOn && t && t.awaitGo && !replay) { delete t.awaitGo; dlog('plan: the learner said go ahead: teaching the plan shown first'); renderTodo(); renderChips(); saveSoon(); }
+  if (starts && !replay) planGoAhead(t, `: teaching the plan shown first${plan.go === true ? '' : ' (recognised by its topics)'}`);
   turn.planParts = true;   // its list comes from here: a {"todo":{"new":…}} line of its own does not replace it (todo.js)
   if (!goOn && !replay) todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });   // the goal: what the learner asked for
   const list = lesson.todo;
@@ -210,6 +220,11 @@ function applyPlan(turn, plan, replay) {
 // lesson's to-do list at once, waiting for the learner's go-ahead (list.awaitGo): until then the plan does not go on by
 // itself and the Continue chip offers "Go ahead". The answer that starts it plans deep or course with "go": true.
 // A revised outline (the learner changed it) replaces the list and waits again.
+function planGoAhead(t, how) {
+  delete t.awaitGo;
+  if (t.asCourse) { t.course = true; delete t.asCourse; }
+  dlog('plan: the learner said go ahead' + how); renderTodo(); renderChips(); saveSoon();
+}
 function planOutline(turn, plan, replay) {
   if (replay || !todoPlans(turn)) return null;
   const parts = (Array.isArray(plan.parts) ? plan.parts : []).map(x => clip(String(x).replace(/^\s*(?:(?:chapter|part)\s*)?\d+\s*[.:)\-–]\s*/i, ''), 60)).filter(Boolean).slice(0, 12);
@@ -217,7 +232,8 @@ function planOutline(turn, plan, replay) {
   todoPlan(turn, { new: true, parts: true, goal: clip(turn.ask || turn.q || parts[0], 140), add: parts });
   const list = lesson.todo;
   if (!list || list.by !== turn.key) return null;
-  list.parts = parts; list.awaitGo = true; delete list.course;
+  list.parts = parts; list.awaitGo = true;
+  if (plan.course === true) list.asCourse = true;   // a course's chapters: the go-ahead makes it a course (planGoAhead)
   turn.planParts = true;
   dlog('plan: outline of', parts.length, 'topics: waits for the go-ahead');
   renderTodo(); saveSoon();
