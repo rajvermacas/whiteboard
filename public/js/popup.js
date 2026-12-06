@@ -231,7 +231,9 @@ async function askQuick(p, q, opts = {}) {
     else if (cut) steer = stSteerNote(cut);
     else if (prev && prev.done && prev.a && !prev.readStarted && !prev.ended && !prev.handoff) { prev.ended = true; steer = stSteerNote(prev); dlog('super teacher: steered before its last answer was read: that one is not read'); }
     // every answer still waiting to be read is not read either: the new question steers past them all
-    for (const x of p.thread) if (x !== prev && x.done && !x.readStarted && !x.ended && !x.handoff) { x.ended = true; dlog('super teacher: an older answer waiting to be read is not read (steered)'); }
+    let skipped = 0;
+    for (const x of p.thread) if (x.done && !x.readStarted && !x.ended && !x.handoff) { x.ended = true; skipped++; }
+    if (skipped) { steer += `[${skipped > 1 ? skipped + ' of your earlier answers were' : 'Your answer before this one was'} not read aloud to me either: I did not listen to ${skipped > 1 ? 'them' : 'it'}.] `; dlog('super teacher:', skipped, 'answer(s) waiting to be read are not read (steered)'); }
   }
   const item = { q, a: '', z: !!opts.z, toJSON() { return { q: this.q, a: this.a, folded: this.folded || undefined }; } }; p.thread.push(item);
   if (p.board && !item.z && stv.hold) { item.z = true; stHoldTake(null); }

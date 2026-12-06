@@ -11,6 +11,7 @@ const BEAT_GAP_MS = 650;     // a breath after each line, so the learner can loo
 function within(p, ms) { const g = psleep(ms); return Promise.race([p, g]).finally(() => g.cancel()); }
 function psleep(ms) { let id; const p = new Promise(res => { let left = ms, last = performance.now(); id = setInterval(() => { const now = performance.now(); if (!isPaused()) left -= now - last; last = now; if (left <= 0) { clearInterval(id); res(); } }, 100); }); p.cancel = () => clearInterval(id); return p; }
 let currentItem = null, lastSay = null;
+let lineStarting = false;   // a lesson line passed the Super Teacher's gate and its voice is being made: it will sound (supert.js waits for it)
 // a spoken line needs a letter or a digit: a stray "}" or "]" (the end of a JSON object the model broke across lines)
 // would be shown in the chat and read aloud as a short noise
 // the server stops a held answer stream and forgets it (it was read to the end, or is not wanted any more)
@@ -89,10 +90,11 @@ async function runQueue() {
         if (Date.now() - w0 > 44000 && !isPaused()) dlog('narration wait timed out; continuing');
         await stGateWait();   // the Super Teacher started reading while this line waited for the last one (supert.js)
         if (it.run && it.run.gen !== gen) continue;
+        lineStarting = true;
         const guard = psleep(100000);
         // the sentence is still being turned into speech (Maya can take seconds): said under the answer after 0.4 s
         const vt = setTimeout(() => { voicePending = true; renderTeaching(); }, 400);
-        const r = await Promise.race([Voice.play(it.voice, it.from || 0), guard.then(() => { dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]).finally(() => { clearTimeout(vt); if (voicePending) { voicePending = false; renderTeaching(); } });
+        const r = await Promise.race([Voice.play(it.voice, it.from || 0), guard.then(() => { dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]).finally(() => { lineStarting = false; clearTimeout(vt); if (voicePending) { voicePending = false; renderTeaching(); } });
         guard.cancel();
         if (it.run && it.run.gen !== gen) continue;
         dlog('say', r.duration ? r.duration.toFixed(1) + 's' : 'no audio', JSON.stringify(it.say.slice(0, 50)));
