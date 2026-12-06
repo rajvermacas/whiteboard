@@ -119,7 +119,10 @@ function stSpeak(p, item, ad) {
     let look = null, ok = false;
     try {
       if (scrub && scrub.playing && !isPaused()) { setPaused(true); look = pausedAt; }
-      if (!isPaused() && Voice.speaking()) await within(narrationDone, 30000);   // the lesson's line is said to its end
+      // the lesson's line is said to its end. Real time, not the lesson clock (which stands still while paused, so a
+      // pause during this wait would wait forever): a pause ends the wait (the paused line is silent), and so do ✕, a
+      // steer or another session (live()). At most 30 s
+      for (const t0 = Date.now(); live() && !isPaused() && Voice.speaking() && Date.now() - t0 < 30000;) await sleep(150);
       if (!live()) return false;   // ✕, a steer or another session meanwhile
       dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
       item.readStarted = true;

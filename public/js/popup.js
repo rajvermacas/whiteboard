@@ -198,6 +198,7 @@ function handToTeacher(p, item, h, ad, ids) {
   // in opencode mode opencode's model draws on this board; the app's own teacher is not running
   const viaOpencode = MCP_MODE;
   const r = viaOpencode ? null : askRoute('fork');
+  item.handoff = true;   // not an answer to read or to steer past (supert.js)
   item.a = viaOpencode ? `(Asked to draw it; in opencode mode the learner has to ask opencode: ${h.q})` : `(Handed to the teacher to draw on the board: ${h.q})`;
   ad.classList.remove('thinking'); ad.classList.add('handoff'); ad.textContent = '';
   const head = document.createElement('div'); head.className = 'apHandHead';
@@ -228,11 +229,13 @@ async function askQuick(p, q, opts = {}) {
     const cut = stCutReading();
     if (p.abort && prev && !prev.done) { prev.steered = true; p.abort.abort(); p.abort = null; steer = stSteerNote(prev); dlog('super teacher: steered while its answer was streaming'); }
     else if (cut) steer = stSteerNote(cut);
-    else if (prev && prev.done && prev.a && !prev.readStarted && !prev.ended && !parseHandoff(prev.a)) { prev.ended = true; steer = stSteerNote(prev); dlog('super teacher: steered before its last answer was read: that one is not read'); }
+    else if (prev && prev.done && prev.a && !prev.readStarted && !prev.ended && !prev.handoff) { prev.ended = true; steer = stSteerNote(prev); dlog('super teacher: steered before its last answer was read: that one is not read'); }
+    // every answer still waiting to be read is not read either: the new question steers past them all
+    for (const x of p.thread) if (x !== prev && x.done && !x.readStarted && !x.ended && !x.handoff) { x.ended = true; dlog('super teacher: an older answer waiting to be read is not read (steered)'); }
   }
   const item = { q, a: '', z: !!opts.z, toJSON() { return { q: this.q, a: this.a, folded: this.folded || undefined }; } }; p.thread.push(item);
   if (p.board && !item.z && stv.hold) { item.z = true; stHoldTake(null); }
-  if (p.board) saveSoon();   // the question is in the session at once (a reload while it streams keeps it)   // typed while a Z question is waiting: the lesson waits for this one too
+  if (p.board) saveSoon();   // the question is in the session at once (a reload while it streams keeps it)
   log.hidden = false;
   const qd = document.createElement('div'); qd.className = 'apQ'; qd.textContent = q; log.appendChild(qd);
   const ad = document.createElement('div'); ad.className = 'apA thinking'; ad.innerHTML = '<span class="apDots">thinking<i>.</i><i>.</i><i>.</i></span>'; log.appendChild(ad);

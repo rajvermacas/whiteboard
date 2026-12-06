@@ -391,7 +391,7 @@ function saveNow() {
     localSaved = true;
   } catch { localSaved = false; /* storage full or blocked: the server copy still works */ }
 }
-const untouched = () => lesson && lesson.autoName && !chat.some(m => m.role === 'user') && !objs.size;
+const untouched = () => lesson && lesson.autoName && !chat.some(m => m.role === 'user') && !objs.size && !(lesson.st && lesson.st.thread && lesson.st.thread.length);   // a question to the Super Teacher counts (supert.js)
 let saveCtl = null;   // the save in flight; deleting its lesson aborts it so it cannot re-create the file
 async function saveToServer(keepalive = false) {
   if (!lesson || !dirty || untouched()) return;
