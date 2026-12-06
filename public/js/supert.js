@@ -123,7 +123,8 @@ function stSpeak(p, item, ad) {
       // pause during this wait would wait forever): a pause ends the wait (the paused line is silent), and so do ✕, a
       // steer or another session (live()). At most 30 s
       // (lineStarting: a lesson line already past the gate whose voice is still being made: it sounds first, then this)
-      for (const t0 = Date.now(); live() && !isPaused() && (Voice.speaking() || lineStarting) && Date.now() - t0 < 30000;) await sleep(150);
+      // (no cap while it is being made: Voice.play bounds that itself, and its audio would sound under this reading)
+      for (const t0 = Date.now(); live() && !isPaused() && (lineStarting || (Voice.speaking() && Date.now() - t0 < 30000));) await sleep(150);
       if (!live()) return false;   // ✕, a steer or another session meanwhile
       dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
       item.readStarted = true;

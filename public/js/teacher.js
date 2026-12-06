@@ -94,7 +94,9 @@ async function runQueue() {
         const guard = psleep(100000);
         // the sentence is still being turned into speech (Maya can take seconds): said under the answer after 0.4 s
         const vt = setTimeout(() => { voicePending = true; renderTeaching(); }, 400);
-        const r = await Promise.race([Voice.play(it.voice, it.from || 0), guard.then(() => { dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]).finally(() => { lineStarting = false; clearTimeout(vt); if (voicePending) { voicePending = false; renderTeaching(); } });
+        const vp = Voice.play(it.voice, it.from || 0);
+        vp.then(() => { lineStarting = false; }, () => { lineStarting = false; });   // when its voice really settles, not when the guard gives up on it
+        const r = await Promise.race([vp, guard.then(() => { dlog('voice.play timed out'); return { duration: 0, done: Promise.resolve() }; })]).finally(() => { clearTimeout(vt); if (voicePending) { voicePending = false; renderTeaching(); } });
         guard.cancel();
         if (it.run && it.run.gen !== gen) continue;
         dlog('say', r.duration ? r.duration.toFixed(1) + 's' : 'no audio', JSON.stringify(it.say.slice(0, 50)));

@@ -231,9 +231,9 @@ async function askQuick(p, q, opts = {}) {
     else if (cut) steer = stSteerNote(cut);
     else if (prev && prev.done && prev.a && !prev.readStarted && !prev.ended && !prev.handoff) { prev.ended = true; steer = stSteerNote(prev); dlog('super teacher: steered before its last answer was read: that one is not read'); }
     // every answer still waiting to be read is not read either: the new question steers past them all
-    let skipped = 0;
-    for (const x of p.thread) if (x.done && !x.readStarted && !x.ended && !x.handoff) { x.ended = true; skipped++; }
-    if (skipped) { steer += `[${skipped > 1 ? skipped + ' of your earlier answers were' : 'Your answer before this one was'} not read aloud to me either: I did not listen to ${skipped > 1 ? 'them' : 'it'}.] `; dlog('super teacher:', skipped, 'answer(s) waiting to be read are not read (steered)'); }
+    const skipped = [];   // answers with words, waiting to be read: not read either (named by their questions, so no note is mistaken for another)
+    for (const x of p.thread) if (x.done && !x.readStarted && !x.ended && !x.handoff && String(x.a || '').trim()) { x.ended = true; skipped.push(x); }
+    if (skipped.length) { steer += `[I also did not listen to your answer${skipped.length > 1 ? 's' : ''} to ${skipped.map(x => `“${clip(x.q, 80)}”`).join(', ')}: ${skipped.length > 1 ? 'they were' : 'it was'} not read aloud.] `; dlog('super teacher:', skipped.length, 'answer(s) waiting to be read are not read (steered)'); }
   }
   const item = { q, a: '', z: !!opts.z, toJSON() { return { q: this.q, a: this.a, folded: this.folded || undefined }; } }; p.thread.push(item);
   if (p.board && !item.z && stv.hold) { item.z = true; stHoldTake(null); }
