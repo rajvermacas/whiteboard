@@ -173,7 +173,9 @@ function applyPlan(turn, plan, replay) {
   const asked = ['quick', 'explain', 'deep', 'course', 'suggest', 'outline'].includes(plan.depth) ? plan.depth : 'explain';
   // the ✅ chip's answer to a course teaches its chapter as a course, whatever depth it names (sendQ preset it)
   const chipCourse = !!(turn.goAheadList && lesson.todo && lesson.todo.id === turn.goAheadList && lesson.todo.course && asked !== 'outline');
-  const depth = chipCourse ? 'course' : asked;
+  // the plan's own question for a course chapter (sendQ: turn.askedCh) teaches that chapter as a course, whatever its plan line says
+  const chCourse = !!(turn.askedCh && lesson.todo && lesson.todo.course && asked !== 'outline');
+  const depth = chipCourse || chCourse ? 'course' : asked;
   turn.depth = depth;
   dlog('plan:', depth, '·', str(plan.why, 120), '·', str(plan.pictures, 160), plan.go === true ? '· starts the waiting plan' : '');
   if (depth === 'outline') return planOutline(turn, plan, replay);
@@ -217,6 +219,7 @@ function applyPlan(turn, plan, replay) {
   const first = todoNext();
   if (course) now = [now.length ? Math.min(...now) : first ? first.n : 1];   // a course answer teaches one chapter
   else if (!now.length) now = goOn && !starts ? (first ? [first.n] : []) : list.items.map((x, i) => x.s === 'dropped' ? 0 : i + 1).filter(Boolean);   // a new deep answer (and the go-ahead for a plan shown first) teaches every part
+  if (chCourse) now = [turn.askedCh];   // the chapter it was asked for, not a number the plan line counted its own way
   turn.planNow = now;
   if (!now.length || replay) return null;
   const pr = todoPlan(turn, { doing: Math.min(...now) }); turn.todoMarks = null;   // turn.todoMarks: only the marks the teacher wrote itself (planDone, "go on")
@@ -462,7 +465,7 @@ async function sendQ(q, opts, opened) {
   // so its marks count even if it leaves out its plan line (they were ignored and the course stopped with "no progress").
   // A plan line, if it comes, decides as usual
   const asksCh = turn.planAsk && lesson && lesson.todo && lesson.todo.course && /chapter (\d+)/.exec(q);
-  if (asksCh) { turn.depth = 'course'; turn.planNow = [Number(asksCh[1])]; }
+  if (asksCh) { turn.askedCh = Number(asksCh[1]); turn.depth = 'course'; turn.planNow = [turn.askedCh]; }
   turn.goAhead = goAheadQ(q);
   turn.planWaits = !!(lesson && lesson.todo && lesson.todo.awaitGo);   // (before the chip's release below: its answer stays on the plan's board too)
   if (turn.goAhead) { turn.goAheadList = lesson.todo.id; turn.planParts = true; turn.planStarter = true; if (lesson.todo.asCourse || lesson.todo.course) { const i = lesson.todo.items.findIndex(x => x.s === 'todo' || x.s === 'doing'); turn.depth = 'course'; turn.planNow = [i + 1]; } /* a course's go-ahead teaches its first chapter, with or without a plan line */ planGoAhead(lesson.todo, ' (the ✅ chip): this answer teaches the plan'); }
