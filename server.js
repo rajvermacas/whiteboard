@@ -593,9 +593,14 @@ function learningHistory(exclude) {
 // popups), so a reload carries on where it was: sessions/<id>.inflight.json, next to the session. Small and saved
 // often (and with sendBeacon as the page closes); a save older than the one on disk is ignored, so a late save from a
 // page that was just reloaded never overwrites the new page's. {"empty":true} (or DELETE) removes it.
+// emptiedAt: the time of the save that removed it, so a late older save cannot bring the old checkpoint back (in memory:
+// that race lasts seconds; a file kept for it would read as an unfinished lesson to the learner profile)
+const emptiedAt = new Map();   // id → { at, until }: kept 60 s (a wrong client clock cannot block saves for longer)
+const EMPTIED_KEEP_MS = 60000;
+function markEmptied(id, at) { emptiedAt.set(id, { at, until: Date.now() + EMPTIED_KEEP_MS }); }
 async function handleInflight(req, res, id) {
   const file = path.join(SESS_DIR, id + '.inflight.json');
-  const storedAt = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).at || 0; } catch { return 0; } };
+  const storedAt = () => { const e = emptiedAt.get(id); if (e && e.until < Date.now()) emptiedAt.delete(id); let at = e && e.until >= Date.now() ? e.at : 0; try { at = Math.max(at, JSON.parse(fs.readFileSync(file, 'utf8')).at || 0); } catch {} return at; };
   if (req.method === 'GET') {
     fs.readFile(file, 'utf8', (err, txt) => err ? sendJSON(res, 404, { error: { code: 'not_found' } }) : (res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }), res.end(txt)));
     return;
@@ -604,14 +609,14 @@ async function handleInflight(req, res, id) {
     let d; try { d = JSON.parse(await readBody(req, 2_000_000)); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request' } }); }
     if (!d || typeof d !== 'object' || !Number.isFinite(d.at)) return sendJSON(res, 400, { error: { code: 'invalid_request' } });
     if (d.at < storedAt()) return sendJSON(res, 200, { ok: true, stale: true });
-    if (d.empty) { try { fs.unlinkSync(file); } catch {} return sendJSON(res, 200, { ok: true, removed: true }); }
+    if (d.empty) { markEmptied(id, d.at); try { fs.unlinkSync(file); } catch {} return sendJSON(res, 200, { ok: true, removed: true }); }
     fs.mkdirSync(SESS_DIR, { recursive: true });
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(d));
     fs.renameSync(tmp, file);
     return sendJSON(res, 200, { ok: true });
   }
-  if (req.method === 'DELETE') { try { fs.unlinkSync(file); } catch {} return sendJSON(res, 200, { ok: true }); }
+  if (req.method === 'DELETE') { markEmptied(id, Math.max(storedAt(), Date.now())); try { fs.unlinkSync(file); } catch {} return sendJSON(res, 200, { ok: true }); }
   return sendJSON(res, 405, { error: { code: 'method' } });
 }
 // ---------- the learner profile: the teacher's own notes on how this learner learns, across all lessons ----------
@@ -703,7 +708,7 @@ async function handleSessions(req, res, url) {
     return sendJSON(res, 200, { ok: true, updatedAt: doc.updatedAt });
   }
   if (req.method === 'DELETE') {
-    try { fs.unlinkSync(file); } catch {} try { fs.unlinkSync(path.join(SESS_DIR, id + '.inflight.json')); } catch {}
+    try { fs.unlinkSync(file); } catch {} markEmptied(id, Date.now()); try { fs.unlinkSync(path.join(SESS_DIR, id + '.inflight.json')); } catch {}
     // the lesson's agent sandbox goes with it
     try { sandbox.removeLesson(id); } catch (e) { return sendJSON(res, 500, { error: { code: 'sandbox', message: 'the lesson is deleted, but its agent sandbox could not be removed: ' + e.message } }); }
     return sendJSON(res, 200, { ok: true });

@@ -117,6 +117,15 @@ async function restoreInflight(why = 'reload') {
     if (!d || d.empty || d.session !== lesson.session) return;
     inflightSent = Math.max(inflightSent, d.at || 0);
     const findMsg = key => key && chat.find(m => m.role === 'assistant' && m.key === key);
+    // a side answer saved as waiting that is already in the chat was let in just before the page went (the chat is saved
+    // sooner than this checkpoint): it is not brought back. If its answer had not finished coming (no time and tokens
+    // yet), the rest of it is lost, and the learner is told
+    d.held = (d.held || []).filter(h => {
+      const m = h && h.turn && findMsg(h.turn.key); if (!m) return true;
+      dlog('reload: a side answer saved as waiting is already in the chat, not brought back:', h.turn.key, m.meta ? '(finished)' : '(cut off)');
+      if (!m.meta) { const n = { role: 'system', text: 'The rest of an answer that was still coming when the page closed is lost. Ask again to hear the rest.' }; chat.push(n); }
+      return false;
+    });
     // paused first: nothing restored may start playing before the learner presses ▶
     if (d.live || (d.forks || []).length || (d.held || []).length) { setPaused(true); appPaused = true; }
     const resume = [], nodes = [];   // nodes: every restored question, put in the tree below once each knows its parent
