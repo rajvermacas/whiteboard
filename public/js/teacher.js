@@ -555,11 +555,12 @@ async function sendQ(q, opts, opened) {
     // of the main answer is the lesson itself now, so it goes on like a main answer. One still waiting to take over
     // goes on too (another answer taking over meanwhile changed gen, not its place)
     // only when clearly short (under 3/4 of the plan's lines), and never twice for one answer (turn.goOn)
+    // the answer is in: a follow-up that fails does not fail it (inflight.js finish() does the same); ■ still stops it
+    const followFailed = what => e => { if (e.name === 'AbortError' || myAbort.signal.aborted) throw e; dlog(`the ${what} failed`, e.code || '', e.message || ''); return null; };
     if (!turn.goOn && shortOfPlan(turn) && !myAbort.signal.aborted && stillPlays(turn, run)) {
       linkStatus = { title: 'Going on' }; showThinking();
-      const r2 = await goOnOnce(turn, messages, opts, r1.content, myAbort.signal);
-      modelApplied = r2.model || modelApplied;
-      answer += '\n' + r2.content; turn.answer = answer; r1 = { ...r1, content: r1.content + '\n' + r2.content };
+      const r2 = await goOnOnce(turn, messages, opts, r1.content, myAbort.signal).catch(followFailed('go-on'));
+      if (r2) { modelApplied = r2.model || modelApplied; answer += '\n' + r2.content; turn.answer = answer; r1 = { ...r1, content: r1.content + '\n' + r2.content }; }
     }
     // the lines it had said when it finished teaching (before the drawing request): planDone judges "short" by this,
     // so one caption added by the forced drawing reply cannot make a still-short answer look complete
@@ -574,9 +575,8 @@ async function sendQ(q, opts, opened) {
         { role: 'assistant', content: r1.content.slice(0, 6000) || '(no answer)' },
         { role: 'user', content: withTab(turn.tab, () => boardNow()) + 'That was too wordy for a whiteboard. Now SHOW it: add 10-25 drawing commands (icons, sketch, parts, cycle, venn, pie, axes, solid, axes3d, tokens, arrows, frames, braces, schedule, graph…, whichever fit the idea) laid out with "near" next to what is already on the board. Labels of 1-4 words, no write sentences, at most one short say line. Do not repeat what you already said.' });
       drawing = true;
-      const r2 = await streamAnswer(follow, { ...opts, followUp: true });
-      modelApplied = r2.model || modelApplied;
-      answer += '\n' + r2.content; turn.answer = answer;
+      const r2 = await streamAnswer(follow, { ...opts, followUp: true }).catch(followFailed('drawing follow-up'));
+      if (r2) { modelApplied = r2.model || modelApplied; answer += '\n' + r2.content; turn.answer = answer; }
     }
     // A drawing command that could not be drawn is sent back with the reason, once: the lines that talk about it have
     // played or are queued, so the corrected drawing has to come. One still wrong after that is reported in the chat.
@@ -590,6 +590,7 @@ async function sendQ(q, opts, opened) {
     // Safari aborts the fetch as the page goes away: not an error, not a Stop (base.js). If the page stays after all, it was a cut
     if (unloading) { await afterUnload(); if (err.name !== 'AbortError' && !myAbort.signal.aborted) err = Object.assign(new Error(''), { code: 'cut_off' }); }
     failed = true;
+    if (err.name !== 'AbortError' && !myAbort.signal.aborted) turn.failed = true;   // the Questions panel shows it failed, not answered
     if (turn.held && (err.name === 'AbortError' || myAbort.signal.aborted)) { dropHeld(turn, 'stopped'); return; }
     if (err.name === 'AbortError' || myAbort.signal.aborted) { if (turn.thinking) { body.classList.remove('thinking'); body.textContent = '(stopped)'; turn.thinking = false; } }
     else {

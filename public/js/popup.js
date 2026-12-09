@@ -452,7 +452,7 @@ document.addEventListener('keydown', e => {
   const typing = !!ae && (tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable || (tag === 'INPUT' && !/^(button|checkbox|radio|range|color|file|submit|reset)$/.test(ae.type)) || !!ae.closest('dialog[open]')) || !!(e.target.closest && e.target.closest('dialog[open]'));   // (the key's own target counts too: a dialog that closes on the key has moved the focus by now)
   // a key a dialog or field already handled (Space opening the picked lesson in Sessions, say) is not a shortcut as well
   if (e.defaultPrevented) return;
-  if (e.key === 'Escape' && !ctxMenu.hidden) { e.preventDefault(); hideCtxMenu(); return; }
+  if (e.key === 'Escape' && !ctxMenu.hidden) { e.preventDefault(); hideCtxMenu(); focusBoard(); return; }   // focus was on the menu: back to the board
   if (document.activeElement && document.activeElement.closest('.askPop')) return;   // keys typed in the popup stay in the popup
   if (e.key === 'Escape' && document.activeElement === input) { e.preventDefault(); focusBoard(); return; }
   if (e.key === 'Escape') {

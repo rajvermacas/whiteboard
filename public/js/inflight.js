@@ -29,7 +29,7 @@ function turnOut(t) {
   return { beat: done ? [] : beatOut(t, got), key: t.key, q: t.q, ask: clip(t.ask || t.q, 2000), moment: t.moment || '', tab: t.tab || TAB_MAIN, intro: t.intro || null, aside: !!t.aside, goAhead: !!t.goAhead || undefined, goAheadList: t.goAheadList || undefined, askedCh: t.askedCh || undefined, planStarter: !!t.planStarter || undefined, light: !!t.light, steersMain: !!t.steersMain, goalAsk: t.goalAsk || null, goalSteers: t.goalSteers || null, todoList: t.todoList === undefined ? undefined : t.todoList, planParts: !!t.planParts, planNow: t.planNow || null, saidLines: t.saidLines || 0, stats: t.stats || null, returns: !!t.returns, back: t.back || null, streamDone: !!(t.streamDone || t.answered), stream: done || !t.stream ? null : { id: t.stream.id, put: t.stream.put, taken: t.stream.taken || '' },
     // what this answer had already said and marked, and the drawings it could not draw: carried so that a replay skips
     // its lines, its plan is marked the same after the reload, and the H-3 repair still runs for it
-    todoMarks: t.todoMarks || null, rejected: t.rejected && t.rejected.length ? t.rejected : null, saidKeys: t.saidKeys && t.saidKeys.size ? [...t.saidKeys] : null, lastSay: t.lastSay || '', followUp: !!t.followUp, saidByAnswer: t.saidByAnswer != null ? t.saidByAnswer : null,
+    todoMarks: t.todoMarks || null, rejected: t.rejected && t.rejected.length ? t.rejected : null, saidKeys: t.saidKeys && t.saidKeys.size ? [...t.saidKeys] : null, lastSay: t.lastSay || '', followUp: !!t.followUp, saidByAnswer: t.saidByAnswer != null ? t.saidByAnswer : null, failed: t.failed || undefined,
     // the answer's own text and counts, the go-on and how it was asked: a reload then judges and repairs it as the live
     // page would have (its limits, its short/complete test, the repair's "your answer"). The text is a shorter tail than
     // the repair's 12k on purpose: with got and text it must keep the closing checkpoint under the browser's beacon quota
@@ -53,7 +53,7 @@ function inflightSnapshot() {
   // the questions above those saved, even when their answers are done: they only show in the tree (nothing to replay)
   const saved = new Set([out.live, ...out.forks, ...out.held].filter(Boolean).map(x => x.turn.key));
   for (const x of [...out.live ? [out.live] : [], ...out.forks, ...out.held]) {
-    for (let a = qtree.find(q => q.key === x.turn.tparent); a && !saved.has(a.key); a = a.parent) { saved.add(a.key); out.tree.push({ key: a.key, q: a.q, ask: clip(a.ask || a.q, 2000), kind: a.kind || null, tparent: a.parent ? a.parent.key : null, seq: a.seq || 0 }); }
+    for (let a = qtree.find(q => q.key === x.turn.tparent); a && !saved.has(a.key); a = a.parent) { saved.add(a.key); out.tree.push({ key: a.key, q: a.q, ask: clip(a.ask || a.q, 2000), kind: a.kind || null, tparent: a.parent ? a.parent.key : null, seq: a.seq || 0, failed: a.failed || undefined }); }
   }
   for (const p of pops) out.pops.push({ tab: p.tab || TAB_MAIN, ids: p.ids, board: p.board || undefined, thread: p.board ? [] : p.thread.map(x => ({ q: x.q, a: x.a })), min: p.min, at: p.at });
   return out.live || out.forks.length || out.held.length || out.pops.length ? out : null;
@@ -95,7 +95,7 @@ function turnIn(s, msg) {
     intro: s.intro || null, aside: !!s.aside, goAhead: !!s.goAhead, goAheadList: s.goAheadList || null, askedCh: Number(s.askedCh) || null, planStarter: !!s.planStarter, light: !!s.light, steersMain: !!s.steersMain, goalAsk: s.goalAsk || null, goalSteers: Array.isArray(s.goalSteers) ? s.goalSteers : null, todoList: s.todoList === undefined ? undefined : s.todoList, planParts: !!s.planParts, planNow: Array.isArray(s.planNow) ? s.planNow : null, saidLines: Number(s.saidLines) || 0, stats: s.stats && typeof s.stats === 'object' ? s.stats : undefined, returns: !!s.returns, back: s.back || null, text: s.text || '', drew: new Set(s.drew || []), el: null, thinking: false, askedTab: !!s.askedTab, ownTab: !!s.ownTab, played: !!s.played,
     key: s.key || 't' + Date.now().toString(36), run: { gen }, streamDone: true, parentKey: s.parent || null, steerKey: s.steer || null, kind: s.kind || null, tparent: s.tparent !== undefined ? s.tparent : s.parent || null, seq: (askSeq = Math.max(askSeq, s.seq || 0), s.seq || 0), got: Array.isArray(s.got) ? s.got.slice() : [], depth: s.depth || null, restored: true, heldStream: s.stream && typeof s.stream.id === 'string' ? s.stream : null, savedBeat: Array.isArray(s.beat) ? s.beat : [],
     todoMarks: s.todoMarks && typeof s.todoMarks === 'object' ? s.todoMarks : null, rejected: Array.isArray(s.rejected) ? s.rejected : null, saidKeys: Array.isArray(s.saidKeys) ? new Set(s.saidKeys) : null, lastSay: typeof s.lastSay === 'string' ? s.lastSay : '', followUp: !!s.followUp, saidByAnswer: typeof s.saidByAnswer === 'number' ? s.saidByAnswer : null,
-    answer: typeof s.answer === 'string' ? s.answer : '', cmds: Number(s.cmds) || 0, writes: Number(s.writes) || 0, extraCmds: Number(s.extraCmds) || 0, extraWrites: Number(s.extraWrites) || 0, goOn: !!s.goOn, steerAsk: !!s.steerAsk };
+    answer: typeof s.answer === 'string' ? s.answer : '', cmds: Number(s.cmds) || 0, writes: Number(s.writes) || 0, extraCmds: Number(s.extraCmds) || 0, extraWrites: Number(s.extraWrites) || 0, goOn: !!s.goOn, steerAsk: !!s.steerAsk, failed: !!s.failed };
 }
 // the saved beat goes after the saved queue: the lines the continuation brings in come after it
 const itemsIn = (t, list) => [...(Array.isArray(list) ? list : []), ...(t.savedBeat || [])].map(x => !x ? null
@@ -154,7 +154,7 @@ async function restoreInflight(why = 'reload') {
     for (const t of byKey.values()) { t.parentTurn = (t.parentKey && byKey.get(t.parentKey)) || null; t.steerOf = (t.steerKey && byKey.get(t.steerKey)) || null; }   // a steer whose answer did not come back is a plain side question
     // the question tree: oldest first, so a parent is in it before the questions asked inside it. Questions above the
     // saved answers, whose own answers were finished, come back as rows only (nothing of them is replayed)
-    for (const g of Array.isArray(d.tree) ? d.tree : []) if (g && g.key) nodes.push({ key: g.key, q: String(g.q || ''), ask: String(g.ask || g.q || ''), kind: g.kind, tparent: g.tparent, seq: g.seq || 0, streamDone: true, drew: new Set(), msg: findMsg(g.key) });
+    for (const g of Array.isArray(d.tree) ? d.tree : []) if (g && g.key) nodes.push({ key: g.key, q: String(g.q || ''), ask: String(g.ask || g.q || ''), kind: g.kind, tparent: g.tparent, seq: g.seq || 0, streamDone: true, failed: !!g.failed, drew: new Set(), msg: findMsg(g.key) });
     const inTree = new Map();
     for (const t of nodes.sort((a, b) => (a.seq || 0) - (b.seq || 0))) { restoreNode(t, inTree.get(t.tparent)); inTree.set(t.key, t); }
     for (const t of pendingHeld) if (t.held && t.held.length) requestRelease(t);   // now that each knows its place
@@ -215,7 +215,7 @@ async function continueStream(t) {
       const answer = [t.answer, r.content].filter(Boolean).join('\n'); t.answer = answer;
       await finish(history, answer);
     }
-    catch (e) { t.heldStream = null; if (!ac.signal.aborted) { dlog('back: the rest of', lab(t), 'is lost:', e.code || '', e.message || ''); bubble({ role: 'system', text: `The rest of that answer is lost (${e.message || e.code}). Ask again to hear the end.` }); } }
+    catch (e) { t.heldStream = null; if (!ac.signal.aborted) { t.failed = !unloading; dlog('back: the rest of', lab(t), 'is lost:', e.code || '', e.message || ''); bubble({ role: 'system', text: `The rest of that answer is lost (${e.message || e.code}). Ask again to hear the end.` }); } }
     finally { t.heldStream = null; await streamEnded(t); }
     return;
   }
@@ -230,7 +230,7 @@ async function continueStream(t) {
     const answer = [sofar, r.content].filter(Boolean).join('\n'); t.answer = answer;
     await finish(messages, answer);
   }
-  catch (e) { if (!ac.signal.aborted) dlog('reload: could not get the rest of', lab(t), e.code || '', e.message || ''); }
+  catch (e) { if (!ac.signal.aborted) { t.failed = !unloading; dlog('reload: could not get the rest of', lab(t), e.code || '', e.message || ''); } }
   finally { await streamEnded(t); }
 }
 // the answer is no longer arriving (all of it came, or it was stopped)

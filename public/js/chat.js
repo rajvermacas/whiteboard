@@ -580,6 +580,7 @@ function addToTree(t, q, opts, askedIn) {
 function resetTree() { qtree.length = 0; renderTreeSoon(); }
 // what is happening to a question right now
 function nodeState(t) {
+  if (t.failed) return { k: 'stopped', icon: '✕', text: 'failed' };   // set only by an error, never by a stop or cancel
   if (t.dropped) return { k: 'stopped', icon: '✕', text: t.cancelled ? 'cancelled' : 'not opened' };
   if (pendingHeld.has(t)) return t.ready ? { k: 'ready', icon: '●', text: t.waitResume ? 'ready · press ▶' : 'ready · comes in next' } : { k: 'bg', icon: '⏳', text: 'answering on the side' };
   if (forks.some(f => f.turn === t)) return { k: 'waiting', icon: '⏸', text: t === (parked && parked.turn) ? 'waits · goes back here next' : 'waits' };

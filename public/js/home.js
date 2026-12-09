@@ -14,7 +14,7 @@ async function openHome(why = 'user: Boardy') {
   $('#homeTopic').value = ''; $('#homeTopic').focus({ preventScroll: true });
   const list = (await listSessions()).filter(s => !(lesson && s.id === lesson.session))
     .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0)).slice(0, HOME_RECENT);
-  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'No saved lessons yet. Ask your first question above.'; ul.appendChild(li); return; }
+  if (!list.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = cur ? 'No other saved lessons yet.' : 'No saved lessons yet. Ask your first question above.'; ul.appendChild(li); return; }
   for (const it of list) {
     const li = document.createElement('li'), b = document.createElement('button'); b.type = 'button';
     const t = document.createElement('span'); t.className = 't'; t.textContent = it.topic;
