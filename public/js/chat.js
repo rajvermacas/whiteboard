@@ -185,21 +185,31 @@ async function writeSuggestions(kind, names, key) {
   if (lesson === L) renderChips();
 }
 // one short non-streamed answer from the model (titles, suggestions), read from the SSE stream
+// A side request to /api/chat (quickText, the ask popup) fails when nothing arrives for 2 minutes, before the answer
+// starts or while it streams, like the lesson's own stream (teacher.js). poke() after each chunk; done() when it ends.
+function stallSignal(signal, ms = window.__wbtStallMs || 120000) {
+  const ac = new AbortController(); let timer;
+  const poke = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error('The model stopped sending anything for 2 minutes.')), ms); };
+  poke();
+  return { signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal, poke, done: () => clearTimeout(timer) };
+}
 async function quickText(model, session, messages, signal) {
-  const eff = defaultEffort(model);
-  const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model, effort: eff === 'auto' ? null : eff, session, messages }) });
-  if (!res.ok || !res.body) throw new Error('http ' + res.status);
-  const reader = res.body.getReader(), dec = new TextDecoder(); let sse = '', out = '';
-  for (;;) {
-    const { done, value } = await reader.read(); if (done) break;
-    sse += dec.decode(value, { stream: true }); let nl;
-    while ((nl = sse.indexOf('\n')) >= 0) {
-      const ln = sse.slice(0, nl).trim(); sse = sse.slice(nl + 1);
-      if (!ln.startsWith('data:')) continue; const d = ln.slice(5).trim(); if (!d || d === '[DONE]') continue;
-      try { const j = JSON.parse(d), c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content; if (typeof c === 'string') out += c; } catch {}
+  const eff = defaultEffort(model), st = stallSignal(signal);
+  try {
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: st.signal, body: JSON.stringify({ model, effort: eff === 'auto' ? null : eff, session, messages }) });
+    if (!res.ok || !res.body) throw new Error('http ' + res.status);
+    const reader = res.body.getReader(), dec = new TextDecoder(); let sse = '', out = '';
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break; st.poke();
+      sse += dec.decode(value, { stream: true }); let nl;
+      while ((nl = sse.indexOf('\n')) >= 0) {
+        const ln = sse.slice(0, nl).trim(); sse = sse.slice(nl + 1);
+        if (!ln.startsWith('data:')) continue; const d = ln.slice(5).trim(); if (!d || d === '[DONE]') continue;
+        try { const j = JSON.parse(d), c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content; if (typeof c === 'string') out += c; } catch {}
+      }
     }
-  }
-  return out;
+    return out;
+  } finally { st.done(); }
 }
 // The working line in a teacher bubble before its answer starts: a spinner, what it is doing (bold), the model as a
 // small tag, the time so far on the right and, under it, the step it is on. s is { title, tag, detail }. Built once per
@@ -610,11 +620,17 @@ function renderTree() {
     }).join('')}</ol>${older ? `<div class="qtOlder">${older} earlier question${older > 1 ? 's' : ''} in this chat</div>` : ''}` : '');
   el.hidden = false;
   el.classList.toggle('busy', active > 0);
-  if (html !== treeHtml) { el.innerHTML = html; treeHtml = html; }
+  if (html !== treeHtml) {   // the rebuild replaces the header button: a keyboard user keeps focus on it
+    const kept = document.activeElement && document.activeElement.closest('.qtHead') && el.contains(document.activeElement);
+    el.innerHTML = html; treeHtml = html;
+    if (kept) el.querySelector('.qtHead').focus({ preventScroll: true });
+  }
   // states also change without an event (thinking → answering, a stream ending): look again while something is open
   if (active && !treeTick) treeTick = setInterval(renderTreeSoon, 600);
   if (!active && treeTick) { clearInterval(treeTick); treeTick = null; }
 }
+// a held Enter on the header does not open and close the list on every repeat (focus stays on it across rebuilds)
+$('#qtree').addEventListener('keydown', e => { if (e.repeat && e.key === 'Enter' && e.target.closest('.qtHead')) e.preventDefault(); });
 $('#qtree').addEventListener('click', e => {
   if (e.target.closest('.qtHead')) { treeOpen = !treeOpen; try { localStorage.setItem('wbt.treeOpen', treeOpen ? '1' : '0'); } catch {} renderTree(); return; }
   const li = e.target.closest('.qt'); if (!li) return;

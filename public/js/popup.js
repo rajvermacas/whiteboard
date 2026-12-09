@@ -405,21 +405,24 @@ async function popupSearch(messages, model, session, signal, status, qd) {
 // a streamed answer from /api/chat, handing each piece of text to onDelta (thinking is not shown); search: the
 // server adds the web results it found for this question
 async function streamText(model, effort, session, messages, signal, search, onDelta) {
-  const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, body: JSON.stringify({ model, effort, session, messages, search: search || undefined }) });
-  if (!res.ok || !res.body) { let msg = 'HTTP ' + res.status; try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch {} throw new Error(msg); }
-  const reader = res.body.getReader(), dec = new TextDecoder(); let sse = '';
-  for (;;) {
-    const { done, value } = await reader.read(); if (done) break;
-    sse += dec.decode(value, { stream: true }); let nl;
-    while ((nl = sse.indexOf('\n')) >= 0) {
-      const ln = sse.slice(0, nl).trim(); sse = sse.slice(nl + 1);
-      if (!ln.startsWith('data:')) continue; const d = ln.slice(5).trim(); if (!d || d === '[DONE]') continue;
-      let j; try { j = JSON.parse(d); } catch { continue; }
-      if (j.error) throw new Error(j.error.message || 'stream error');
-      const c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
-      if (typeof c === 'string' && c) onDelta(c);
+  const st = stallSignal(signal);   // nothing for 2 minutes fails it (chat.js)
+  try {
+    const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: st.signal, body: JSON.stringify({ model, effort, session, messages, search: search || undefined }) });
+    if (!res.ok || !res.body) { let msg = 'HTTP ' + res.status; try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch {} throw new Error(msg); }
+    const reader = res.body.getReader(), dec = new TextDecoder(); let sse = '';
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break; st.poke();
+      sse += dec.decode(value, { stream: true }); let nl;
+      while ((nl = sse.indexOf('\n')) >= 0) {
+        const ln = sse.slice(0, nl).trim(); sse = sse.slice(nl + 1);
+        if (!ln.startsWith('data:')) continue; const d = ln.slice(5).trim(); if (!d || d === '[DONE]') continue;
+        let j; try { j = JSON.parse(d); } catch { continue; }
+        if (j.error) throw new Error(j.error.message || 'stream error');
+        const c = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+        if (typeof c === 'string' && c) onDelta(c);
+      }
     }
-  }
+  } finally { st.done(); }
 }
 
 // the shortcuts card (⌨ in the top bar, or ?): one list, so the card and the keys below stay in step

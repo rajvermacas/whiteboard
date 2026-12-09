@@ -83,7 +83,7 @@ window.Voice = (() => {
     if (polling) return; polling = true;
     try {
       for (let i = 0; i < 900; i++) {
-        const r = await fetch('/api/tts/status?voice=' + encodeURIComponent(cfg.voice)); const j = await r.json();
+        const r = await fetch('/api/tts/status?voice=' + encodeURIComponent(cfg.voice), { signal: AbortSignal.timeout(15000) }); const j = await r.json();   // a hung check fails, so the next one can run
         if (j.state === 'ready') { serverState = 'ready'; failStreak = 0; narrErr = false; setStatus('ready', ''); break; }   // a healthy server check also clears a narration error
         if (j.state === 'unavailable' || j.state === 'error') {
           serverState = 'unavailable'; log('server voice unavailable:', j.error);
@@ -98,7 +98,7 @@ window.Voice = (() => {
         setStatus('loading', j.progress ? `Preparing the voice on this computer ${j.progress}% (first time only)` : 'Preparing the voice on this computer…');
         await new Promise(r2 => setTimeout(r2, 1000));
       }
-    } catch (e) { log('status check failed', String(e)); }
+    } catch (e) { log('status check failed', String(e)); serverState = 'unavailable'; if (cfg.mode === 'kokoro') setStatus('error', 'Could not check the voice on this computer (' + (e.message || e) + '). The lesson goes on without sound.'); }
     polling = false;
   }
   async function synth(text, speed) {

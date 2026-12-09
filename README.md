@@ -241,7 +241,7 @@ When the tab is open, the MCP server draws there and doesn't open a browser tab.
 | `OPENROUTER_ALLOW_FALLBACKS` | `false`: no other provider is used if the pinned one is down |
 | `OPENROUTER_MODELS` | extra OpenRouter models for the picker, comma list (not provider-pinned) |
 | `DEFAULT_MODEL` | `glm-5.3` (OpenCode Go, started at low reasoning); OpenRouter ids are written `or:<slug>` |
-| `PORT` / `HOST` | `5173` / `127.0.0.1` |
+| `PORT` / `HOST` | `5173` / `127.0.0.1`. Boardy has no login: `HOST=0.0.0.0` lets anyone on your network use it, and your API keys with it |
 | `OPENCODE_GO_API_BASE` | `https://opencode.ai/zen/go/v1` |
 | `TAVILY_API_KEY` | optional [Tavily](https://tavily.com) key: used to extract pages the server can't read itself and to search the web for links; without it, the free DuckDuckGo HTML search is used |
 | `LINK_FETCH` | set to `off` to stop reading links in your messages (also stops web search) |

@@ -281,7 +281,7 @@ async function handleChat(req, res) {
 
   // links in the learner's last message: read them (cached) and add what they say as clearly marked, untrusted context
   payload.messages.own = ownOf(body);   // not sent upstream: JSON.stringify leaves array properties out
-  await addLinkContext(payload.messages);
+  await addLinkContext(payload.messages, ac.signal);
   if (ac.signal.aborted) return;
 
   // the learner's question needs current information (the planner decides): add what a web search found
@@ -511,13 +511,13 @@ async function handleSearch(req, res) {
 
 // ---------- link context ----------
 const textOf = c => Array.isArray(c) ? c.filter(p => p.type === 'text').map(p => p.text).join('\n') : String(c || '');
-async function addLinkContext(msgs) {
+async function addLinkContext(msgs, signal) {
   if (!links.enabled()) return;
   let i = msgs.length - 1; while (i >= 0 && msgs[i].role !== 'user') i--;
   const own = i < 0 ? '' : msgs.own != null ? msgs.own : ownWords(textOf(msgs[i].content));
   if (i < 0 || !links.findURLs(own).length) return;
   let block = '';
-  try { block = links.contextBlock(await links.readLinks(own)); } catch (e) { console.warn('link context failed:', e.message); }
+  try { block = links.contextBlock(await links.readLinks(own, signal)); } catch (e) { if (signal.aborted) return; console.warn('link context failed:', e.message); }
   if (!block) return;
   const m = msgs[i];
   m.content = Array.isArray(m.content) ? [...m.content, { type: 'text', text: '\n\n' + block }] : m.content + '\n\n' + block;

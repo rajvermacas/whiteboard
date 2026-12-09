@@ -445,9 +445,15 @@ function findURLs(text) {
   return out;
 }
 const enabled = () => !/^(0|off|false|no)$/i.test(process.env.LINK_FETCH || '');
-async function readLinks(text) {
+// signal: the caller stops waiting (the shared, cached read itself goes on for the next asker)
+async function readLinks(text, signal) {
   if (!enabled()) return [];
-  return Promise.all(findURLs(text).map(readCached));
+  const read = Promise.all(findURLs(text).map(readCached));
+  if (!signal) return read;
+  signal.throwIfAborted();
+  let stop;
+  const stopped = new Promise((_, rej) => { stop = () => rej(signal.reason); signal.addEventListener('abort', stop, { once: true }); });
+  try { return await Promise.race([read, stopped]); } finally { signal.removeEventListener('abort', stop); }
 }
 function contextBlock(results) {
   if (!results.length) return '';

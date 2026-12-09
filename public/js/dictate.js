@@ -29,13 +29,12 @@ function micNote(t, err) {
 function micShow(state) {
   mic.state = state;
   const b = $('#micBtn'); b.classList.toggle('listening', state === 'listening'); b.setAttribute('aria-pressed', state === 'listening');
-  micNote(state === 'listening' ? `🎙️ Listening… let go of ${mic.via} to ${mic.mode === 'steer' ? 'steer' : mic.mode === 'super' ? 'ask the Super Teacher' : 'send'}` : state === 'transcribing' ? 'Transcribing…' : '');
+  micNote(state === 'listening' ? `🎙️ Listening… ${mic.via === 'keyboard' ? 'press the button again' : 'let go of ' + mic.via} to ${mic.mode === 'steer' ? 'steer' : mic.mode === 'super' ? 'ask the Super Teacher' : 'send'}` : state === 'transcribing' ? 'Transcribing…' : '');
 }
 async function dictation(act) {
   const res = await fetch('/api/dictation/' + act, { method: 'POST' });
-  const j = await res.json();
-  if (!res.ok) throw new Error((j.error && j.error.message) || 'HTTP ' + res.status);
-  return j;
+  if (!res.ok) { let msg = 'HTTP ' + res.status; try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch {} throw new Error(msg); }
+  return res.json();
 }
 function dictateDown(via, mode = 'fork') {
   if (mic.state !== 'idle') return;
@@ -90,4 +89,14 @@ const micBtn = $('#micBtn');
 micBtn.addEventListener('pointerdown', e => { if (e.button !== 0) return; e.preventDefault(); micBtn.setPointerCapture(e.pointerId); dictateDown('the button'); });
 micBtn.addEventListener('pointerup', () => dictateUp());
 micBtn.addEventListener('pointercancel', () => dictateCancel('pointer cancelled'));
-micBtn.addEventListener('click', e => e.preventDefault());
+// Enter/Space on the focused button (a click with no pointer, detail 0): press to start, press again to send.
+// A held key's repeats do not press it again, and Space here is the button's, not the board's ▶/⏸ (popup.js).
+micBtn.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.repeat) e.preventDefault();
+  if (e.key === ' ') e.stopPropagation();
+});
+micBtn.addEventListener('click', e => {
+  e.preventDefault(); if (e.detail !== 0) return;
+  if (mic.state === 'idle') dictateDown('keyboard'); else if (mic.via === 'keyboard') dictateUp();
+});
