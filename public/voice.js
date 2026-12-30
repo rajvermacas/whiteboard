@@ -110,15 +110,16 @@ window.Voice = (() => {
     const c = ensureCtx();
     const buf = await new Promise((res, rej) => { const p = c.decodeAudioData(arr, res, rej); if (p && p.catch) p.catch(rej); });
     if (genMs && buf.duration > 0.8) log(engine() + ' generated', buf.duration.toFixed(1) + 's audio in', (genMs / 1000).toFixed(1) + 's');
-    return buf;
+    return { buf, genMs };
   }
-  // resolves to {buf, g}: g is the lesson rate the audio was made for (its length at 1× is buf.duration × g)
+  // resolves to {buf, g, genMs}: g is the lesson rate the audio was made for (its length at 1× is buf.duration × g),
+  // genMs how long the server took to make it
   function synthKokoro(text) {
     const speed = isMaya() ? 1 : Math.round(Math.min(2, Math.max(0.5, BASE_SPEED * rate)) * 1000) / 1000;   // the server's range
     const g = isMaya() ? 1 : speed / BASE_SPEED;
     const key = `${cfg.voice}|${speed}|${text}`;
     if (cache.has(key)) return cache.get(key);
-    const p = synth(text, speed).then(buf => ({ buf, g }));
+    const p = synth(text, speed).then(r => ({ ...r, g }));
     p.catch(() => cache.delete(key));
     cache.set(key, p);
     if (cache.size > 300) cache.delete(cache.keys().next().value);
@@ -188,12 +189,14 @@ window.Voice = (() => {
     if (!h.audio) { h.audio = new Promise((res, rej) => { h.res = res; h.rej = rej; }); h.audio.catch(() => {}); }
     const i = wantQ.indexOf(h);
     if (i >= 0) { if (!urgent) return; wantQ.splice(i, 1); }
-    if (urgent) wantQ.unshift(h); else wantQ.push(h);
+    if (urgent) { h.urgent = true; wantQ.unshift(h); } else wantQ.push(h);
     pump();
   }
+  // (while an answer read aloud is still being made, lines voiced ahead wait: they would put a silence in the middle of it)
   function pump() {
-    while (inflight < MAX_INFLIGHT && wantQ.length) {
-      const h = wantQ.shift(); h.started = true; inflight++;
+    while (inflight < MAX_INFLIGHT) {
+      const i = raMaking ? wantQ.findIndex(h => h.urgent) : 0, h = wantQ[i]; if (!h) break;
+      wantQ.splice(i, 1); h.started = true; inflight++;
       synthKokoro(h.text).then(h.res, h.rej).finally(() => { h.settled = true; inflight--; pump(); });
     }
   }
@@ -310,7 +313,7 @@ window.Voice = (() => {
   function stop() {
     epoch++;
     stopReading(false);   // Stop, Off / mute, a new question, a preview: a read-aloud answer stops too (not the Super Teacher's: only its popup's ✕ ends it)
-    wantQ.length = 0;            // lines not started yet are voiced again when (if) they are played
+    for (const h of wantQ.splice(0)) h.urgent = false;            // lines not started yet are voiced again when (if) they are played
     if (current) { const c = current; current = null; c.stop(); }
     speakingNow = false;
   }
@@ -352,21 +355,35 @@ window.Voice = (() => {
   }
 
   // Read a whole answer aloud on demand (the ask popup's 🔊), in the chosen voice. Like the preview it plays on its own
-  // audio context, so a paused lesson keeps its sentence (the caller pauses a talking lesson first). The text is said sentence by
-  // sentence (the next one is made while this one plays). Only one reading at a time: a new one stops the last.
+  // audio context, so a paused lesson keeps its sentence (the caller pauses a talking lesson first). The text is said part by
+  // part (a sentence or a few short ones: small parts, so the first one is soon ready). The parts are made one after another without waiting for the playback, and the first one
+  // sounds once those made cover the making of the rest, so there is no silence between them. Only one reading at a time: a new one stops the last.
   // Call it from the click itself (Safari). Returns { done, stop }: done resolves when it finishes or is stopped,
   // and rejects if a sentence could not be made (no other voice steps in).
-  let ra = null, raCur = null;
+  let ra = null, raCur = null, raMaking = null;   // raMaking: the reading whose parts are still being made
   function chunks(text) {
     const out = [];
     const sentences = speakable(text).split(/(?<=[.!?;:])\s+/)
-      .flatMap(s => s.length <= 300 ? [s] : s.split(/(?<=,)\s+/));
+      .flatMap(s => s.length <= 160 ? [s] : s.split(/(?<=,)\s+/));
     for (const s of sentences) {
       const t = s.trim(); if (!t) continue;
       const last = out[out.length - 1];
-      if (last && last.length + t.length < 160) out[out.length - 1] = last + ' ' + t; else out.push(t);
+      if (last && last.length + t.length < 80) out[out.length - 1] = last + ' ' + t; else out.push(t);
     }
     return out;
+  }
+  // would every part still to be made be ready before the parts ahead of it have been said? Judged by how long the parts
+  // made so far took and sound (at the lesson speed now), with some room for a slower one
+  function coversRest(parts, made) {
+    let chars = 0, gen = 0, play = 0;
+    made.forEach((m, i) => { chars += parts[i].length; gen += m.genMs / 1000; play += m.buf.duration * m.g / rate; });
+    let need = 0, lead = play;
+    for (const t of parts.slice(made.length)) {
+      need += t.length * gen / chars * 1.2;
+      if (need > lead) return false;
+      lead += t.length * play / chars;
+    }
+    return true;
   }
   // keep: the Super Teacher's answer (supert.js), which a lesson that goes on or a new question does not stop.
   // endAfterSentence(): stop once the sentence being said ends (a steer); said(): the sentences said so far
@@ -387,15 +404,28 @@ window.Voice = (() => {
     me.pause = () => { if (me.paused || me.stopped) return; me.paused = true; let o; me.pauseGate = new Promise(r => { o = r; }); me.pauseGate.open = o; if (me.sounding && ctxRa.state === 'running') ctxRa.suspend().catch(() => {}); log('read aloud: paused by its button'); };
     me.resume = () => { if (me.paused) { unpause(); log('read aloud: resumed by its button'); } };
     me.stop = () => { me.stopped = true; if (me.paused) unpause(); me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
-    log('read aloud:', parts.length, 'sentence(s) with', voiceName());
+    log('read aloud:', parts.length, 'part(s) with', voiceName());
+    const made = [], slots = parts.map(() => { const s = {}; s.audio = new Promise((res, rej) => { s.res = res; s.rej = rej; }); s.audio.catch(() => {}); return s; });
+    raMaking = me;
+    const madeAll = () => { if (raMaking === me) { raMaking = null; pump(); } };
+    halted.then(madeAll);   // stopped or steered: the lesson's lines may be voiced ahead again at once
+    (async () => {
+      for (let i = 0; i < parts.length && !me.stopped && !me.end; i++) {
+        try {
+          for (const t of i ? parts.slice(i + 2, i + 3) : parts.slice(1, 3)) prepare(t);   // a Hinglish part is rewritten before its turn to be made
+          made.push(await withTimeout(synthKokoro(parts[i]), 120000)); slots[i].res(made[i]);
+        } catch (e) { slots[i].rej(e); break; }
+      }
+      madeAll();
+    })();
     me.done = (async () => {
-      let next = synthKokoro(parts[0]); next.catch(() => {});
       while (raHold) await raHold;
       if (!(await running(ctxRa))) throw new Error('the browser is blocking sound (audio is ' + ctxRa.state + '): click the page and try again');
+      for (const s of slots) { if (!(await Promise.race([s.audio.then(() => true, () => false), halted])) || coversRest(parts, made)) break; }   // (a part that failed: say those before it, then report it)
       for (let i = 0; i < parts.length && !me.stopped && !me.end; i++) {
-        const got = await Promise.race([withTimeout(next, 120000), halted]);
+        const w0 = Date.now(), got = await Promise.race([slots[i].audio, halted]);
         if (me.stopped || me.end) break;
-        if (i + 1 < parts.length) { next = synthKokoro(parts[i + 1]); next.catch(() => {}); }
+        if (i && Date.now() - w0 > 300) log('read aloud: silent for', ((Date.now() - w0) / 1000).toFixed(1) + 's before part', i + 1);
         while ((raHold || me.pauseGate) && !me.stopped && !me.end) await Promise.race([raHold || me.pauseGate, halted]);   // (halted stays resolved after a stop or end)
         if (me.stopped || me.end) break;
         me.sounding = true;
@@ -408,7 +438,7 @@ window.Voice = (() => {
         clearTimeout(me.tm);
         me.n = i + 1; me.playing = false;
       }
-    })().finally(() => { if (raCur === me) raCur = null; });
+    })().finally(() => { me.stopped = true; me.halt(null); if (raCur === me) raCur = null; });   // (also when it could not play: nothing more is made for it)
     return { done: me.done, stop: me.stop, pause: me.pause, resume: me.resume, paused: () => !!me.paused, endAfterSentence: () => { if (me.paused) return me.stop(); me.end = true; me.halt(null); }, said: () => parts.slice(0, me.n), heard: () => me.n + (me.playing ? 1 : 0), parts };   // heard: said, or being said now
   }
   // from a click or key press: makes the reading context now, so a reading started later (the Super Teacher's answer

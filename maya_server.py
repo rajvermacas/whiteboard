@@ -11,6 +11,7 @@ import base64, json, os, sys
 out = sys.stdout
 sys.stdout = sys.stderr   # the library's own prints must not mix with the answers
 
+import mlx.core as mx
 import numpy as np
 from mlx_audio.tts.utils import load
 from mlx_audio.tts.models.maya2.normalization import normalise_text
@@ -18,6 +19,15 @@ from mlx_audio.tts.models.maya2.normalization import normalise_text
 LANG = os.environ.get("MAYA_LANG", "hi")
 
 model = load(os.environ.get("MAYA_MODEL", "aruntemme/maya2-native-mlx-8bit"))
+# The depth decoder runs the same 31 steps for every 80 ms of sound. Compiled once, instead of set up again each time, it
+# takes about half as long and gives the same codes. (The random state goes in and out, so each frame still samples afresh.)
+depth_generate, compiled = model.depth.generate, {}
+def fast_depth(hidden, cb0, memory, temperature, top_k):
+    key = (temperature, top_k)
+    if key not in compiled:
+        compiled[key] = mx.compile(lambda h, c, m: depth_generate(h, c, m, temperature, top_k), inputs=[mx.random.state], outputs=[mx.random.state])
+    return compiled[key](hidden, cb0, memory)
+model.depth.generate = fast_depth
 next(model.generate("नमस्ते।", voice="Ahana", lang_code="hi"))   # warm up, so the first real line is not slow
 out.write(json.dumps({"ready": True, "voices": list(model.voices)}) + "\n"); out.flush()
 
