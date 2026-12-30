@@ -107,6 +107,50 @@ function stNotesPrompt() {
 // ---- voice: one at a time, and the lesson held by Z ----
 const stv = { gate: null, open: null, chain: Promise.resolve(), reading: null, readingItem: null, hold: 0, heldAt: null, gen: 0 };
 async function stGateWait() { while (stv.gate) await stv.gate; }
+// The Super Teacher's own voice, picked under any of its answers and kept: Maya (the lesson's Maya voice, or Vrinda when
+// the lesson speaks with another engine; the default) or Kokoro's Heart, which starts sooner but is an English voice
+const ST_VOICES = { maya: 'Maya', heart: 'Heart' };
+const stVoicePick = () => settings.stVoice === 'heart' ? 'heart' : 'maya';
+const stVoiceId = () => { const v = voiceCfg().voice; return stVoicePick() === 'heart' ? 'af_heart' : v.startsWith('my_') ? v : 'my_vrinda'; };
+function stVoiceShow() { document.querySelectorAll('.apVoice button').forEach(b => { const on = b.dataset.v === stVoicePick(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); }
+function stVoiceSet(v) {
+  if (v === stVoicePick()) return;
+  settings.stVoice = v; saveSettings(); stVoiceShow(); dlog('super teacher: voice', v);
+  if (stv.swapVoice) stv.swapVoice();
+}
+function stVoiceBar() {
+  const d = document.createElement('div'); d.className = 'apVoice'; d.setAttribute('role', 'group'); d.setAttribute('aria-label', "The Super Teacher's voice");
+  for (const [v, name] of Object.entries(ST_VOICES)) {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.v = v; b.textContent = name;
+    b.title = v === 'maya' ? 'Read with Maya: natural Hindi and Hinglish, takes longer to start' : 'Read with Heart: starts quickly, an English voice';
+    const on = v === stVoicePick(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    b.onclick = () => { Voice.primeReading(); stVoiceSet(v); }; d.appendChild(b);
+  }
+  return d;
+}
+// read text in that voice. The voice picked anew meanwhile goes on from the start of the sentence being said; to the
+// callers it stays one reading (the same calls as voice.js readAloud, its parts and heard() counted over all of it).
+// onStart(reading) is called at the start and again after each change of voice. Resolves to the reading
+async function stRead(text, opts, onStart) {
+  let said = [], left = text, r, again, closed = false;   // closed: stopped or steered, so a new voice does not start it again
+  const reading = {
+    get parts() { return [...said, ...r.parts]; }, heard: () => said.length + r.heard(),
+    pause: () => r.pause(), resume: () => r.resume(), paused: () => r.paused(),
+    stop: () => { closed = true; r.stop(); }, endAfterSentence: () => { closed = true; r.endAfterSentence(); },
+  };
+  const swap = () => {
+    if (closed || again) return;
+    const now = r.said();   // before the stop, which counts the sentence it cuts as said
+    again = { said: [...said, ...now], left: r.parts.slice(now.length).join(' ') }; r.stop();
+  };
+  do {
+    if (again) { said = again.said; left = again.left; }
+    again = null; r = Voice.readAloud(left, { ...opts, voice: stVoiceId() });
+    stv.swapVoice = swap; onStart(reading);
+    try { await r.done; } finally { if (stv.swapVoice === swap) stv.swapVoice = null; }
+  } while (again && again.left && !closed);
+  return reading;
+}
 // read an answer aloud when its turn comes: the lesson's sentence ends first, a look-back playback pauses, and both
 // carry on afterwards. Readings queue behind each other; the popup's ✕ stops one (Voice.stopReading).
 // Resolves true once it was read, false if it was not (ended, steered before it began, or the voice failed).
@@ -132,11 +176,10 @@ function stSpeak(p, item, ad) {
       if (!live()) return false;   // ✕, a steer or another session meanwhile
       dlog('super teacher: reading the answer aloud,', item.a.length, 'chars');
       item.readStarted = true;
-      const r = stv.reading = Voice.readAloud(readable(item.a), { keep: true }); stv.readingItem = item;
+      stv.readingItem = item;
       const epoch = stv.noteEpoch, turn = liveTurn;   // a lesson question, ■ or the lesson ending meanwhile: no label (stBackNoteOff)
-      const nb = ad.nextElementSibling; btn = nb && nb.classList.contains('apSpeak') && nb.autoRead ? nb : null;
-      if (btn) btn.autoRead(r);   // its button shows ⏸ while it reads (click: pause / resume)
-      await r.done;
+      const nb = ad.nextElementSibling; btn = nb && nb.querySelector('.apSpeak');
+      const r = await stRead(readable(item.a), { keep: true }, x => { stv.reading = x; if (btn) btn.autoRead(x); });   // its button shows ⏸ while it reads (click: pause / resume)
       ok = !item.ended;
       if (r.heard() > 0 && epoch === stv.noteEpoch && turn) back = turn;
       if (item.cut) dlog('super teacher: reading stopped after', r.heard(), 'of', r.parts.length, 'sentences for the next question');

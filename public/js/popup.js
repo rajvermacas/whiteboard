@@ -301,6 +301,7 @@ async function askQuick(p, q, opts = {}) {
 let speakingBtn = null;
 function addSpeakBtn(p, ad, text) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'apSpeak';
+  let host = b;   // what stands under the answer: the button, with the Super Teacher's voice choice next to it
   // the Super Teacher reading this answer by itself (supert.js stSpeak): the button shows it plays, and pauses / resumes it
   let auto = null;   // that reading (voice.js readAloud): it pauses on its own, apart from Z's hold
   const autoShow = () => { const t = auto.paused() ? 'Resume reading' : 'Pause reading'; b.textContent = auto.paused() ? '▶' : '⏸'; b.title = t; b.setAttribute('aria-label', t); };
@@ -313,17 +314,18 @@ function addSpeakBtn(p, ad, text) {
     if (b.classList.contains('on')) { dlog('ask popup: read aloud stopped'); Voice.stopReading(); return; }
     if (speakingBtn) Voice.stopReading();
     if (Voice.speaking() || streamingLive() || queueRunning) setPaused(true);
-    b.parentElement.querySelectorAll(':scope > .apSpeakErr').forEach(x => x.remove());
+    host.parentElement.querySelectorAll(':scope > .apSpeakErr').forEach(x => x.remove());
     speakingBtn = b; p.el.classList.add('reading'); b.classList.add('on'); b.textContent = '⏹'; b.title = 'Stop reading'; b.setAttribute('aria-label', 'Stop reading');
     dlog('ask popup: read aloud', text.length, 'chars');
-    try { await Voice.readAloud(readable(text)).done; }
+    try { if (p.board) await stRead(readable(text), {}, () => {}); else await Voice.readAloud(readable(text)).done; }
     catch (e) {
       dlog('ask popup: read aloud failed', String(e.message || e));
-      const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); b.after(n);
+      const n = document.createElement('div'); n.className = 'apA err apSpeakErr'; n.textContent = 'Could not read it aloud: ' + (e.message || e); host.after(n);
     }
     finally { idle(); }   // also when another answer's 🔊 took over: this one must not stay on ⏹
   };
-  ad.after(b);
+  if (p.board) { host = document.createElement('div'); host.className = 'apRead'; host.append(b, stVoiceBar()); }
+  ad.after(host);
 }
 // the answer's Markdown as plain words: code blocks, link targets and maths markup are not read out
 function readable(md) {

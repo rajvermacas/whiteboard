@@ -101,25 +101,25 @@ window.Voice = (() => {
     } catch (e) { log('status check failed', String(e)); serverState = 'unavailable'; if (cfg.mode === 'kokoro') setStatus('error', 'Could not check the voice on this computer (' + (e.message || e) + '). The lesson goes on without sound.'); }
     polling = false;
   }
-  async function synth(text, speed) {
-    const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice: cfg.voice, speed }) });
-    if (r.status === 501) { serverState = 'unavailable'; checkServer(); throw new Error(engine() + ' is not available on the server'); }
+  async function synth(text, speed, voice) {
+    const r = await fetch('/api/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice, speed }) });
+    if (r.status === 501) { if (engine(voice) === engine()) { serverState = 'unavailable'; checkServer(); } throw new Error(engine(voice) + ' is not available on the server'); }
     if (!r.ok) { let why = ''; try { why = ((await r.json()).error || {}).message || ''; } catch {} throw new Error('server voice error ' + r.status + (why ? ': ' + why : '')); }
     const genMs = Number(r.headers.get('X-Gen-Ms') || 0);
     const arr = await r.arrayBuffer();
     const c = ensureCtx();
     const buf = await new Promise((res, rej) => { const p = c.decodeAudioData(arr, res, rej); if (p && p.catch) p.catch(rej); });
-    if (genMs && buf.duration > 0.8) log(engine() + ' generated', buf.duration.toFixed(1) + 's audio in', (genMs / 1000).toFixed(1) + 's');
+    if (genMs && buf.duration > 0.8) log(engine(voice) + ' generated', buf.duration.toFixed(1) + 's audio in', (genMs / 1000).toFixed(1) + 's');
     return { buf, genMs };
   }
   // resolves to {buf, g, genMs}: g is the lesson rate the audio was made for (its length at 1× is buf.duration × g),
   // genMs how long the server took to make it
-  function synthKokoro(text) {
-    const speed = isMaya() ? 1 : Math.round(Math.min(2, Math.max(0.5, BASE_SPEED * rate)) * 1000) / 1000;   // the server's range
-    const g = isMaya() ? 1 : speed / BASE_SPEED;
-    const key = `${cfg.voice}|${speed}|${text}`;
+  function synthKokoro(text, voice = cfg.voice) {
+    const speed = isMaya(voice) ? 1 : Math.round(Math.min(2, Math.max(0.5, BASE_SPEED * rate)) * 1000) / 1000;   // the server's range
+    const g = isMaya(voice) ? 1 : speed / BASE_SPEED;
+    const key = `${voice}|${speed}|${text}`;
     if (cache.has(key)) return cache.get(key);
-    const p = synth(text, speed).then(r => ({ ...r, g }));
+    const p = synth(text, speed, voice).then(r => ({ ...r, g }));
     p.catch(() => cache.delete(key));
     cache.set(key, p);
     if (cache.size > 300) cache.delete(cache.keys().next().value);
@@ -175,13 +175,13 @@ window.Voice = (() => {
   // question). Only the line about to play and the next few (prefetch) are made, and a line that must play now
   // jumps to the front.
   const wantQ = []; let inflight = 0; const MAX_INFLIGHT = 1;   // one at a time: a line that must play next waits for at most one other
-  const isMaya = () => cfg.voice.startsWith('my_');
-  const engine = () => isMaya() ? 'Maya 2' : 'Kokoro';
-  function prepare(text) {
+  const isMaya = (voice = cfg.voice) => voice.startsWith('my_');
+  const engine = voice => isMaya(voice) ? 'Maya 2' : 'Kokoro';
+  function prepare(text, voice = cfg.voice) {
     const said = speakable(text);
     // Maya: the server rewrites a Hinglish line in mixed script before voicing it (about a second): start that now,
     // when the line arrives, not when its turn to be voiced comes
-    if (cfg.mode === 'kokoro' && isMaya() && said) fetch('/api/tts/prepare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: said, voice: cfg.voice }) }).catch(() => {});
+    if (cfg.mode === 'kokoro' && isMaya(voice) && said) fetch('/api/tts/prepare', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: said, voice }) }).catch(() => {});
     return { text: said, raw: text, audio: null, started: false };
   }
   function want(h, urgent) {
@@ -325,7 +325,7 @@ window.Voice = (() => {
     ['my_ishwari', 'Ishwari (Maya, female)'], ['my_vrinda', 'Vrinda (Maya, female)'], ['my_nivedita', 'Nivedita (Maya, female)'],
     ['my_ritvik', 'Ritvik (Maya, male)'], ['my_abhay', 'Abhay (Maya, male)'], ['my_shaunak', 'Shaunak (Maya, male)'],
   ];
-  const voiceName = () => (VOICES.find(v => v[0] === cfg.voice) || [, cfg.voice])[1];
+  const voiceName = (voice = cfg.voice) => (VOICES.find(v => v[0] === voice) || [, voice])[1];
 
   // Which voice is (or will be) speaking, in plain words for the settings panel.
   function describe() {
@@ -387,7 +387,8 @@ window.Voice = (() => {
   }
   // keep: the Super Teacher's answer (supert.js), which a lesson that goes on or a new question does not stop.
   // endAfterSentence(): stop once the sentence being said ends (a steer); said(): the sentences said so far
-  function readAloud(text, { keep = false } = {}) {
+  // voice: the voice it is read in (the lesson's, unless the Super Teacher's own choice says another)
+  function readAloud(text, { keep = false, voice = cfg.voice } = {}) {
     stopReading();
     if (pvSrc) { try { pvSrc.stop(); } catch {} pvSrc = null; }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -404,7 +405,7 @@ window.Voice = (() => {
     me.pause = () => { if (me.paused || me.stopped) return; me.paused = true; let o; me.pauseGate = new Promise(r => { o = r; }); me.pauseGate.open = o; if (me.sounding && ctxRa.state === 'running') ctxRa.suspend().catch(() => {}); log('read aloud: paused by its button'); };
     me.resume = () => { if (me.paused) { unpause(); log('read aloud: resumed by its button'); } };
     me.stop = () => { me.stopped = true; if (me.paused) unpause(); me.halt(null); if (me.src) { try { me.src.stop(); } catch {} } if (me.wake) me.wake(); };
-    log('read aloud:', parts.length, 'part(s) with', voiceName());
+    log('read aloud:', parts.length, 'part(s) with', voiceName(voice));
     const made = [], slots = parts.map(() => { const s = {}; s.audio = new Promise((res, rej) => { s.res = res; s.rej = rej; }); s.audio.catch(() => {}); return s; });
     raMaking = me;
     const madeAll = () => { if (raMaking === me) { raMaking = null; pump(); } };
@@ -412,14 +413,14 @@ window.Voice = (() => {
     (async () => {
       for (let i = 0; i < parts.length && !me.stopped && !me.end; i++) {
         try {
-          for (const t of i ? parts.slice(i + 2, i + 3) : parts.slice(1, 3)) prepare(t);   // a Hinglish part is rewritten before its turn to be made
-          made.push(await withTimeout(synthKokoro(parts[i]), 120000)); slots[i].res(made[i]);
+          for (const t of i ? parts.slice(i + 2, i + 3) : parts.slice(1, 3)) prepare(t, voice);   // a Hinglish part is rewritten before its turn to be made
+          made.push(await withTimeout(synthKokoro(parts[i], voice), 120000)); slots[i].res(made[i]);
         } catch (e) { slots[i].rej(e); break; }
       }
       madeAll();
     })();
     me.done = (async () => {
-      while (raHold) await raHold;
+      while (raHold && !me.stopped && !me.end) await Promise.race([raHold, halted]);   // a stop ends it at once, also while Z is held
       if (!(await running(ctxRa))) throw new Error('the browser is blocking sound (audio is ' + ctxRa.state + '): click the page and try again');
       for (const s of slots) { if (!(await Promise.race([s.audio.then(() => true, () => false), halted])) || coversRest(parts, made)) break; }   // (a part that failed: say those before it, then report it)
       for (let i = 0; i < parts.length && !me.stopped && !me.end; i++) {
