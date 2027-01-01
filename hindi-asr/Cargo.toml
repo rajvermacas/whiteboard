@@ -1,0 +1,16 @@
+[package]
+name = "hindi-asr"
+version = "0.1.0"
+edition = "2024"
+description = "Hindi speech to Roman letters for the whiteboard's dictation"
+
+[dependencies]
+# At commit c2e03f2, as in Rino: crates.io has an older API, and the whole Git repository is over 1 GB.
+tinyasr = { path = "vendor/tinyasr" }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[profile.release]
+opt-level = 3
+lto = "thin"

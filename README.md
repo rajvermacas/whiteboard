@@ -102,6 +102,10 @@ Objects are placed relative to each other (`"near":{"of":"gpu","side":"right"}`)
   uv venv -p 3.12 .venv-maya && uv pip install -p .venv-maya/bin/python mlx-audio
   ```
   The 8-bit model (~3 GB) downloads on first use. It stays loaded in a Python process (`maya_server.py`, ~5 GB of memory) once a Maya voice is chosen. On a base M5 it makes speech a little faster than it plays: a 6 s line takes about 5 s. Kokoro is 2–3× faster. There is no fallback: if Maya isn't installed or fails, that line is silent and the narration bar says why. `MAYA=off` turns it off, `MAYA_PYTHON` points to another Python, and `MAYA_MODEL` picks another model.
+- **Speaking Hindi (⚙ → I speak):** with **English**, 🎙️ Speak and the E, Q and Z keys use Hex. With **Hindi**, the browser records you and [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0) writes your Hindi as you say it, in English letters ("mujhe yeh samajh nahi aya"), never translated. It runs on this computer and does not need Hex. Set it up once (needs Rust; downloads about 34 MB):
+  ```
+  hindi-asr/setup.sh
+  ```
 - **Pacing:** each sentence's drawing is slowed down or sped up to last as long as the sentence takes to say, so the pen draws what the teacher is talking about. The next sentence waits until both are done. With narration off, drawing and captions follow a normal speaking pace.
 - **No fallback voice:** only Kokoro on this computer is used. If it isn't installed, is still loading, or fails, that line is silent (the lesson keeps its pace) and the narration bar says why.
 

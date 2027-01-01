@@ -212,6 +212,13 @@ function showCurrentVoice() {
   const box = $('#voiceList'), r = box.querySelector('.mRow.on');
   if (r) box.scrollTop = r.offsetTop - box.clientHeight / 2 + r.offsetHeight / 2;
 }
+// ⚙ → I speak: what the 🎙️ / E / Q / Z dictation listens for (dictate.js)
+function applySpeech() {
+  const hi = settings.speech === 'hi';
+  $('#speechSeg').querySelectorAll('button').forEach(b => { const on = (b.dataset.l === 'hi') === hi; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+  $('#speechNote').textContent = hi ? 'Your Hindi is written as you say it, in English letters, by TinyASR on this computer.' : 'Your English is written by Hex, with the model selected there.';
+}
+$('#speechSeg').querySelectorAll('button').forEach(b => { b.onclick = () => { settings.speech = b.dataset.l; saveSettings(); applySpeech(); }; });
 $('#voiceList').onkeydown = e => {
   const rows = voiceRows(), i = rows.findIndex(r => r.classList.contains('on'));
   const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : null;
@@ -470,7 +477,7 @@ function mcpSetup() {
   applyCamera();
   const had = await loadAll();
   updateEmpty();
-  applyVoice(); updateTimeline();
+  applyVoice(); applySpeech(); updateTimeline();
   setLessonSpeed(Number(settings.lessonSpeed) || 1, 'load');
   renderTitle(); renderChat(); applyCamera();
   if (MCP_MODE) mcpSetup(); else await loadModels();

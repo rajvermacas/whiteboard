@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const links = require('./links');   // reads links in the learner's message (LINK_FETCH=off disables)
+const hindi = require('./hindi');   // Hindi dictation, in Roman letters
 const hex = require('./hex');   // speak a question through the running Hex app (hold E on the board)
 const maya = require('./maya');   // Maya 2: a natural Hindi voice through mlx-audio (optional, Apple Silicon)
 const { makeVoiceScript } = require('./voicescript');
@@ -102,7 +103,8 @@ function sendJSON(res, status, obj) {
 // Over the limit (declared by Content-Length or counted): answer 413 at once, stop buffering, and keep discarding the rest for a
 // little (DRAIN_MAX bytes / DRAIN_MS) so the client can read our reply instead of getting a reset; then cut it off.
 const DRAIN_MAX = 32_000_000, DRAIN_MS = 10_000;
-function readBody(req, limit = 2_000_000) {
+const readBody = async (req, limit) => (await readBytes(req, limit)).toString('utf8');
+function readBytes(req, limit = 2_000_000) {
   return new Promise((resolve, reject) => {
     let size = 0, over = false, timer = null; const chunks = [];
     const tooBig = () => { over = true; chunks.length = 0; reject(Object.assign(new Error('body too large'), { status: 413, limit })); };
@@ -113,7 +115,7 @@ function readBody(req, limit = 2_000_000) {
       if (over) return;
       if (size > limit) { tooBig(); timer = setTimeout(() => req.destroy(), DRAIN_MS); } else chunks.push(c);
     });
-    req.on('end', () => { clearTimeout(timer); resolve(Buffer.concat(chunks).toString('utf8')); });
+    req.on('end', () => { clearTimeout(timer); resolve(Buffer.concat(chunks)); });
     req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
   });
@@ -895,6 +897,11 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 200, { ...maya.status(), engine: 'maya' });
       }
       loadTTS(); return sendJSON(res, 200, { ...ttsStatus(), engine: 'kokoro' });
+    }
+    if (url.pathname === '/api/dictation/hindi' && req.method === 'POST') {
+      let pcm; try { pcm = await readBytes(req, 30_000_000); } catch (e) { return badBody(res, e, { error: { code: 'invalid_request' } }); }   // about 8 minutes
+      try { return sendJSON(res, 200, { text: await hindi.transcribe(pcm) }); }
+      catch (e) { return sendJSON(res, 502, { error: { code: 'hindi_error', message: String(e.message || e) } }); }
     }
     if (url.pathname.startsWith('/api/dictation/') && req.method === 'POST') {
       const act = url.pathname.slice('/api/dictation/'.length);
